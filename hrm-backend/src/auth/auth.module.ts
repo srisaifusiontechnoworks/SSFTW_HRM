@@ -3,6 +3,8 @@ import { JwtModule, type JwtSignOptions } from '@nestjs/jwt';
 import { AuthController } from './auth.controller.js';
 import { AuthService } from './auth.service.js';
 import { JwtAuthGuard } from './guards/jwt-auth.guard.js';
+import { PermissionsGuard } from './guards/permissions.guard.js';
+import { PermissionEvaluationService } from './services/permission-evaluation.service.js';
 
 @Module({
   imports: [
@@ -25,7 +27,18 @@ import { JwtAuthGuard } from './guards/jwt-auth.guard.js';
     }),
   ],
   controllers: [AuthController],
-  providers: [AuthService, JwtAuthGuard],
-  exports: [AuthService, JwtAuthGuard, JwtModule],
+  providers: [
+    AuthService,
+    JwtAuthGuard,
+    PermissionEvaluationService,
+    PermissionsGuard,
+  ],
+  exports: [
+    AuthService,
+    JwtAuthGuard,
+    PermissionEvaluationService,
+    PermissionsGuard,
+    JwtModule,
+  ],
 })
 export class AuthModule {}

@@ -1,11 +1,11 @@
 import 'dotenv/config';
-import { randomBytes, scryptSync } from 'node:crypto';
 import { PrismaPg } from '@prisma/adapter-pg';
 import {
   PrismaClient,
   UserCategory,
   UserStatus,
 } from '../src/generated/prisma/client.js';
+import { hashPassword } from '../src/common/security/password.util.js';
 
 type PermissionSeed = {
   code: string;
@@ -119,6 +119,30 @@ const PERMISSIONS: PermissionSeed[] = [
     description: 'Manage production-related workflows',
   },
   {
+    code: 'department:read',
+    resource: 'department',
+    action: 'read',
+    description: 'View departments',
+  },
+  {
+    code: 'department:manage',
+    resource: 'department',
+    action: 'manage',
+    description: 'Create, update, and delete departments',
+  },
+  {
+    code: 'designation:read',
+    resource: 'designation',
+    action: 'read',
+    description: 'View department designations',
+  },
+  {
+    code: 'designation:manage',
+    resource: 'designation',
+    action: 'manage',
+    description: 'Create, update, and delete department designations',
+  },
+  {
     code: 'self_profile:read',
     resource: 'self_profile',
     action: 'read',
@@ -173,6 +197,10 @@ const ROLES: RoleSeed[] = [
       'accounts:manage',
       'production:read',
       'production:manage',
+      'department:read',
+      'department:manage',
+      'designation:read',
+      'designation:manage',
     ],
   },
   {
@@ -229,16 +257,6 @@ const ROLES: RoleSeed[] = [
     ],
   },
 ];
-
-function hashPassword(plainPassword: string): string {
-  const salt = randomBytes(16).toString('hex');
-  const derivedKey = scryptSync(plainPassword, salt, 64, {
-    N: 16384,
-    r: 8,
-    p: 1,
-  }).toString('hex');
-  return `scrypt$${salt}$${derivedKey}`;
-}
 
 async function main(): Promise<void> {
   const connectionString = process.env.DATABASE_URL;
@@ -361,16 +379,48 @@ async function main(): Promise<void> {
       },
     });
 
-    const [roleCount, permissionCount, mappingCount, ceoCount] =
+    // 4. Upsert initial departments idempotently
+    const initialDepartments = [
+      { code: 'HR', name: 'HR', description: 'Human Resources Department' },
+      {
+        code: 'PRODUCTION',
+        name: 'Production',
+        description: 'Production Department',
+      },
+      {
+        code: 'ACCOUNTS',
+        name: 'Accounts',
+        description: 'Accounts Department',
+      },
+      {
+        code: 'QUALITY',
+        name: 'Quality',
+        description: 'Quality Assurance Department',
+      },
+    ];
+
+    for (const dept of initialDepartments) {
+      await prisma.department.upsert({
+        where: { code: dept.code },
+        update: {
+          name: dept.name,
+          description: dept.description,
+        },
+        create: dept,
+      });
+    }
+
+    const [roleCount, permissionCount, mappingCount, ceoCount, deptCount] =
       await Promise.all([
         prisma.role.count(),
         prisma.permission.count(),
         prisma.rolePermission.count(),
         prisma.user.count({ where: { category: UserCategory.CEO } }),
+        prisma.department.count(),
       ]);
 
     console.log(
-      `Seed completed: roles=${roleCount}, permissions=${permissionCount}, rolePermissions=${mappingCount}, ceoUsers=${ceoCount}`,
+      `Seed completed: roles=${roleCount}, permissions=${permissionCount}, rolePermissions=${mappingCount}, ceoUsers=${ceoCount}, departments=${deptCount}`,
     );
   } finally {
     await prisma.$disconnect();
