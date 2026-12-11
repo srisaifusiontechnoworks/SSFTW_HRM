@@ -59,32 +59,63 @@ enum PayrollStatus {
 // ---------------------------------------------------------------------------
 
 model User {
-  id           String       @id @default(cuid())
-  email        String       @unique
-  username     String       @unique
-  passwordHash String
-  category     UserCategory
-  status       UserStatus   @default(ACTIVE)
-  lastLoginAt  DateTime?
-  createdAt    DateTime     @default(now())
-  updatedAt    DateTime     @updatedAt
+  id                 String       @id @default(cuid())
+  email              String?      @unique
+  username           String       @unique
+  passwordHash       String
+  mustChangePassword Boolean      @default(true)
+  category           UserCategory
+  status             UserStatus   @default(ACTIVE)
+  lastLoginAt        DateTime?
+  createdAt          DateTime     @default(now())
+  updatedAt          DateTime     @updatedAt
 
-  // Strict 1-to-1 link to Employee (every employee has a User account;
-  // non-employee system users like an external CEO may also exist if needed)
+  // Strict 1-to-1 link to Employee (every EMPLOYEE account receives an Employee
+  // record via onboarding; CEO accounts may exist without an Employee record)
   employee Employee?
+
+  // Stateful refresh-token sessions
+  sessions Session[]
 
   // Configurable role assignments (supports multiple roles per HR/user)
   userRoles UserRole[]
 
-  // Direct per-user permission overrides (optional fine-grained grants/revokes)
+  // Direct per-user permission overrides (explicit deny overrides any grant)
   userPermissions UserPermission[]
 
+  // Department scoping for Production Managers (extensible for shift/line later)
+  departmentScopes UserDepartmentScope[]
+
   // Audit & operational relations
-  approvedLeaves LeaveRequest[] @relation("LeaveApprover")
-  auditLogs      AuditLog[]
+  assignedRoles       UserRole[]       @relation("UserRoleAssigner")
+  assignedPermissions UserPermission[] @relation("UserPermissionAssigner")
+  approvedLeaves      LeaveRequest[]   @relation("LeaveApprover")
+  processedPayrolls   PayrollRun[]     @relation("PayrollProcessor")
+  approvedPayrolls    PayrollRun[]     @relation("PayrollApprover")
+  updatedSettings     SystemSetting[]  @relation("SystemSettingUpdater")
+  auditLogs           AuditLog[]
 
   @@index([category])
   @@index([status])
+}
+
+model Session {
+  id                  String    @id @default(cuid())
+  userId              String
+  refreshTokenHash    String    @unique
+  expiresAt           DateTime
+  revokedAt           DateTime?
+  replacedBySessionId String?   @unique
+  userAgent           String?
+  ipAddress           String?
+  createdAt           DateTime  @default(now())
+
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  replacedBySession Session? @relation("SessionRotation", fields: [replacedBySessionId], references: [id], onDelete: SetNull)
+  replacesSession   Session? @relation("SessionRotation")
+
+  @@index([userId])
+  @@index([expiresAt])
 }
 
 model Role {
@@ -102,9 +133,10 @@ model Role {
 
 model Permission {
   id          String   @id @default(cuid())
-  code        String   @unique // e.g., "payroll:process", "attendance:manage", "accounts:manage", "self:payslip:read"
-  resource    String   // e.g., "payroll", "attendance", "accounts", "employee", "production", "system", "self"
-  action      String   // e.g., "read", "create", "update", "delete", "approve", "process", "manage"
+  // Strict two-segment format: "<resource>:<action>" (e.g., "payroll:process", "system_settings:manage", "self_profile:read")
+  code        String   @unique
+  resource    String // e.g., "payroll", "attendance", "accounts", "employee", "production", "system_settings", "self_profile"
+  action      String // e.g., "read", "create", "update", "delete", "approve", "process", "manage"
   description String?
   createdAt   DateTime @default(now())
 
@@ -127,28 +159,32 @@ model RolePermission {
 }
 
 model UserRole {
-  userId     String
-  roleId     String
-  assignedAt DateTime @default(now())
-  assignedBy String?
+  userId       String
+  roleId       String
+  assignedAt   DateTime @default(now())
+  assignedById String?
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
-  role Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  user       User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role       Role  @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  assignedBy User? @relation("UserRoleAssigner", fields: [assignedById], references: [id], onDelete: SetNull)
 
   @@id([userId, roleId])
+  @@index([assignedById])
 }
 
 model UserPermission {
   userId       String
   permissionId String
-  granted      Boolean  @default(true) // true = explicit grant, false = explicit deny
+  granted      Boolean  @default(true) // true = explicit grant, false = explicit deny (deny overrides all grants)
   assignedAt   DateTime @default(now())
-  assignedBy   String?
+  assignedById String?
 
   user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
   permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+  assignedBy User?      @relation("UserPermissionAssigner", fields: [assignedById], references: [id], onDelete: SetNull)
 
   @@id([userId, permissionId])
+  @@index([assignedById])
 }
 
 // ---------------------------------------------------------------------------
@@ -163,7 +199,23 @@ model Department {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
-  employees Employee[]
+  employees     Employee[]
+  managerScopes UserDepartmentScope[]
+}
+
+// Scopes PRODUCTION_MANAGER access by department; surrogate ID allows
+// adding optional shift/team/production-line columns later without PK changes.
+model UserDepartmentScope {
+  id           String   @id @default(cuid())
+  userId       String
+  departmentId String
+  assignedAt   DateTime @default(now())
+
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  department Department @relation(fields: [departmentId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, departmentId])
+  @@index([departmentId])
 }
 
 model Employee {
@@ -211,50 +263,56 @@ model Attendance {
 }
 
 model LeaveRequest {
-  id           String      @id @default(cuid())
-  employeeId   String
-  leaveType    String      // e.g., "ANNUAL", "SICK", "CASUAL"
-  startDate    DateTime    @db.Date
-  endDate      DateTime    @db.Date
-  reason       String?
-  status       LeaveStatus @default(PENDING)
-  approverId   String?
-  reviewedAt   DateTime?
-  createdAt    DateTime    @default(now())
-  updatedAt    DateTime    @updatedAt
+  id         String      @id @default(cuid())
+  employeeId String
+  leaveType  String // e.g., "ANNUAL", "SICK", "CASUAL"
+  startDate  DateTime    @db.Date
+  endDate    DateTime    @db.Date
+  reason     String?
+  status     LeaveStatus @default(PENDING)
+  approverId String?
+  reviewedAt DateTime?
+  createdAt  DateTime    @default(now())
+  updatedAt  DateTime    @updatedAt
 
   employee Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
   approver User?    @relation("LeaveApprover", fields: [approverId], references: [id], onDelete: SetNull)
 
   @@index([employeeId])
   @@index([status])
+  @@index([approverId])
 }
 
 model PayrollRun {
-  id          String        @id @default(cuid())
-  periodStart DateTime      @db.Date
-  periodEnd   DateTime      @db.Date
-  status      PayrollStatus @default(DRAFT)
-  processedBy String?
-  approvedBy  String?
-  createdAt   DateTime      @default(now())
-  updatedAt   DateTime      @updatedAt
+  id            String        @id @default(cuid())
+  periodStart   DateTime      @db.Date
+  periodEnd     DateTime      @db.Date
+  status        PayrollStatus @default(DRAFT)
+  processedById String?
+  approvedById  String?
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
 
-  payslips Payslip[]
+  processedBy User?     @relation("PayrollProcessor", fields: [processedById], references: [id], onDelete: SetNull)
+  approvedBy  User?     @relation("PayrollApprover", fields: [approvedById], references: [id], onDelete: SetNull)
+  payslips    Payslip[]
 
   @@unique([periodStart, periodEnd])
+  @@index([status])
+  @@index([processedById])
+  @@index([approvedById])
 }
 
 model Payslip {
-  id           String   @id @default(cuid())
+  id           String    @id @default(cuid())
   payrollRunId String
   employeeId   String
-  grossSalary  Decimal  @db.Decimal(12, 2)
-  deductions   Decimal  @db.Decimal(12, 2) @default(0)
-  netSalary    Decimal  @db.Decimal(12, 2)
+  grossSalary  Decimal   @db.Decimal(12, 2)
+  deductions   Decimal   @default(0) @db.Decimal(12, 2)
+  netSalary    Decimal   @db.Decimal(12, 2)
   issuedAt     DateTime?
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
 
   payrollRun PayrollRun @relation(fields: [payrollRunId], references: [id], onDelete: Cascade)
   employee   Employee   @relation(fields: [employeeId], references: [id], onDelete: Cascade)
@@ -271,8 +329,12 @@ model SystemSetting {
   key         String   @id
   value       Json
   description String?
-  updatedBy   String?
+  updatedById String?
   updatedAt   DateTime @updatedAt
+
+  updatedBy User? @relation("SystemSettingUpdater", fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@index([updatedById])
 }
 
 model AuditLog {
