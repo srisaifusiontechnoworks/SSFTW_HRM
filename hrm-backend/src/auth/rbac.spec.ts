@@ -156,6 +156,11 @@ describe('RBAC PermissionEvaluationService & PermissionsGuard', () => {
           return Promise.resolve(existing);
         }),
       },
+      employee: {
+        findMany: vi.fn().mockResolvedValue([]),
+        count: vi.fn().mockResolvedValue(0),
+      },
+      $transaction: vi.fn((ops: Array<Promise<unknown>>) => Promise.all(ops)),
     };
 
     const moduleRef = await Test.createTestingModule({
@@ -238,6 +243,33 @@ describe('RBAC PermissionEvaluationService & PermissionsGuard', () => {
       .set('Authorization', `Bearer ${readerToken}`)
       .expect(403);
 
+    await request(app.getHttpServer())
+      .patch('/employees/emp-1')
+      .expect(401);
+
+    await request(app.getHttpServer())
+      .patch('/employees/emp-1')
+      .set('Authorization', `Bearer ${readerToken}`)
+      .send({ firstName: 'Test' })
+      .expect(403);
+
+    await request(app.getHttpServer())
+      .patch('/employees/emp-1/status')
+      .send({ status: 'INACTIVE' })
+      .expect(401);
+
+    await request(app.getHttpServer())
+      .patch('/employees/emp-1/status')
+      .set('Authorization', `Bearer ${readerToken}`)
+      .send({ status: 'INACTIVE' })
+      .expect(403);
+
+    await request(app.getHttpServer()).get('/employees/me').expect(401);
+    await request(app.getHttpServer())
+      .patch('/employees/me')
+      .send({ firstName: 'Test' })
+      .expect(401);
+
     // Login as denied (CEO role has employee:read, but explicit deny blocks it)
     const deniedLogin = await request(app.getHttpServer())
       .post('/auth/login')
@@ -260,6 +292,6 @@ describe('RBAC PermissionEvaluationService & PermissionsGuard', () => {
     await request(app.getHttpServer())
       .post('/employees')
       .set('Authorization', `Bearer ${grantorToken}`)
-      .expect(201);
+      .expect(400);
   });
 });

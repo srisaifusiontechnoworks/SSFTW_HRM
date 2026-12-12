@@ -1,0 +1,178 @@
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  Patch,
+  Post,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
+import {
+  ApiBearerAuth,
+  ApiBody,
+  ApiOperation,
+  ApiParam,
+  ApiQuery,
+  ApiResponse,
+  ApiTags,
+} from '@nestjs/swagger';
+import type { AuthenticatedUser } from '../auth/auth.types.js';
+import { CurrentUser } from '../auth/decorators/current-user.decorator.js';
+import { Permissions } from '../auth/decorators/permissions.decorator.js';
+import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
+import { PermissionsGuard } from '../auth/guards/permissions.guard.js';
+import {
+  AttendanceService,
+  type CorrectAttendanceDto,
+  type CsvImportDto,
+  type ListAttendanceQueryDto,
+  type ManualAttendanceDto,
+  type PunchDto,
+} from './attendance.service.js';
+
+@ApiTags('Attendance')
+@ApiBearerAuth()
+@Controller('attendance')
+@UseGuards(JwtAuthGuard, PermissionsGuard)
+export class AttendanceController {
+  constructor(private readonly attendanceService: AttendanceService) {}
+
+  @Get('me')
+  @Permissions('self_attendance:read')
+  @ApiOperation({ summary: 'Get authenticated employee attendance history' })
+  @ApiResponse({ status: 200, description: 'Own attendance records' })
+  findMyAttendance(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query() query: ListAttendanceQueryDto,
+  ) {
+    return this.attendanceService.findMyAttendance(user.id, query);
+  }
+
+  @Get('summary')
+  @Permissions('attendance:read')
+  @ApiOperation({ summary: 'Get daily attendance summary with department counts' })
+  @ApiQuery({ name: 'date', required: false, type: 'string', example: '2026-12-12' })
+  @ApiResponse({ status: 200, description: 'Daily attendance summary' })
+  getDailySummary(@Query('date') date?: string) {
+    return this.attendanceService.getDailySummary(date);
+  }
+
+  @Get('employee/:employeeId')
+  @Permissions('attendance:read')
+  @ApiOperation({ summary: 'Get attendance history for a specific employee' })
+  @ApiParam({ name: 'employeeId', type: 'string' })
+  @ApiResponse({ status: 200, description: 'Employee attendance history' })
+  findByEmployee(
+    @Param('employeeId') employeeId: string,
+    @Query() query: ListAttendanceQueryDto,
+  ) {
+    return this.attendanceService.findByEmployee(employeeId, query);
+  }
+
+  @Get()
+  @Permissions('attendance:read')
+  @ApiOperation({ summary: 'List paginated attendance records with filters' })
+  @ApiQuery({ name: 'page', required: false, type: 'integer' })
+  @ApiQuery({ name: 'limit', required: false, type: 'integer' })
+  @ApiQuery({ name: 'date', required: false, type: 'string' })
+  @ApiQuery({ name: 'employeeId', required: false, type: 'string' })
+  @ApiQuery({ name: 'departmentId', required: false, type: 'string' })
+  @ApiQuery({ name: 'status', required: false, enum: ['PRESENT', 'ABSENT', 'LATE', 'HALF_DAY', 'ON_LEAVE'] })
+  @ApiResponse({ status: 200, description: 'Paginated attendance records' })
+  findAll(@Query() query: ListAttendanceQueryDto) {
+    return this.attendanceService.findAll(query);
+  }
+
+  @Get(':id')
+  @Permissions('attendance:read')
+  @ApiOperation({ summary: 'Get attendance details including punches' })
+  @ApiParam({ name: 'id', type: 'string' })
+  @ApiResponse({ status: 200, description: 'Attendance details' })
+  @ApiResponse({ status: 404, description: 'Attendance record not found' })
+  findOne(@Param('id') id: string) {
+    return this.attendanceService.findOne(id);
+  }
+
+  @Post('check-in')
+  @Permissions('attendance:manage')
+  @ApiOperation({ summary: 'Record an employee check-in punch' })
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: ['employeeId'],
+      properties: {
+        employeeId: { type: 'string' },
+        punchTime: { type: 'string', format: 'date-time' },
+        notes: { type: 'string' },
+      },
+    },
+  })
+  @ApiResponse({ status: 201, description: 'Check-in recorded' })
+  checkIn(@Body() body: PunchDto) {
+    return this.attendanceService.checkIn(body);
+  }
+
+  @Post('check-out')
+  @Permissions('attendance:manage')
+  @ApiOperation({ summary: 'Record an employee check-out punch' })
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: ['employeeId'],
+      properties: {
+        employeeId: { type: 'string' },
+        punchTime: { type: 'string', format: 'date-time' },
+        notes: { type: 'string' },
+      },
+    },
+  })
+  @ApiResponse({ status: 201, description: 'Check-out recorded' })
+  checkOut(@Body() body: PunchDto) {
+    return this.attendanceService.checkOut(body);
+  }
+
+  @Post('manual')
+  @Permissions('attendance:manage')
+  @ApiOperation({ summary: 'Create manual daily attendance entry' })
+  @ApiResponse({ status: 201, description: 'Manual attendance created' })
+  createManual(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() body: ManualAttendanceDto,
+  ) {
+    return this.attendanceService.createManual(body, user.id);
+  }
+
+  @Patch(':id')
+  @Permissions('attendance:manage')
+  @ApiOperation({ summary: 'Correct attendance record with audit log' })
+  @ApiParam({ name: 'id', type: 'string' })
+  @ApiResponse({ status: 200, description: 'Attendance corrected' })
+  correctAttendance(
+    @Param('id') id: string,
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() body: CorrectAttendanceDto,
+  ) {
+    return this.attendanceService.correctAttendance(id, body, user.id);
+  }
+
+  @Post('import/csv')
+  @Permissions('attendance:manage')
+  @ApiOperation({ summary: 'Import attendance punches from CSV' })
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: ['csv'],
+      properties: {
+        csv: {
+          type: 'string',
+          example: 'employeeCode,punchTime,punchType\nDEV001,2026-12-12T09:00:00Z,CHECK_IN',
+        },
+      },
+    },
+  })
+  @ApiResponse({ status: 201, description: 'CSV import summary' })
+  importCsv(@Body() body: CsvImportDto) {
+    return this.attendanceService.importCsv(body?.csv);
+  }
+}

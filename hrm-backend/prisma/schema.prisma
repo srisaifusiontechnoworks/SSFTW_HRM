@@ -54,6 +54,17 @@ enum PayrollStatus {
   PAID
 }
 
+enum PunchType {
+  CHECK_IN
+  CHECK_OUT
+}
+
+enum PunchSource {
+  MANUAL
+  CSV_IMPORT
+  BIOMETRIC
+}
+
 // ---------------------------------------------------------------------------
 // Identity & Access Control (RBAC)
 // ---------------------------------------------------------------------------
@@ -253,11 +264,12 @@ model Employee {
   userId String @unique
   user   User   @relation(fields: [userId], references: [id], onDelete: Restrict)
 
-  department     Department?    @relation(fields: [departmentId], references: [id], onDelete: SetNull)
-  designationRef Designation?   @relation(fields: [designationId], references: [id], onDelete: SetNull)
-  attendances    Attendance[]
-  leaveRequests  LeaveRequest[]
-  payslips       Payslip[]
+  department        Department?       @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  designationRef    Designation?      @relation(fields: [designationId], references: [id], onDelete: SetNull)
+  attendances       Attendance[]
+  attendancePunches AttendancePunch[]
+  leaveRequests     LeaveRequest[]
+  payslips          Payslip[]
 
   @@index([departmentId])
   @@index([designationId])
@@ -275,10 +287,30 @@ model Attendance {
   createdAt  DateTime         @default(now())
   updatedAt  DateTime         @updatedAt
 
-  employee Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  employee Employee          @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  punches  AttendancePunch[]
 
   @@unique([employeeId, date])
   @@index([date])
+}
+
+model AttendancePunch {
+  id           String      @id @default(cuid())
+  attendanceId String
+  employeeId   String
+  punchTime    DateTime
+  punchType    PunchType
+  source       PunchSource @default(MANUAL)
+  deviceId     String?
+  notes        String?
+  createdAt    DateTime    @default(now())
+
+  attendance Attendance @relation(fields: [attendanceId], references: [id], onDelete: Cascade)
+  employee   Employee   @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@unique([employeeId, punchTime, punchType])
+  @@index([attendanceId])
+  @@index([employeeId, punchTime])
 }
 
 model LeaveRequest {

@@ -172,7 +172,14 @@ describe('AuthModule (Login, Guard, First-Login Password Change)', () => {
       .expect(401);
   });
 
-  it('rejects inactive account with 403', async () => {
+  it('rejects inactive and suspended accounts with 403', async () => {
+    await request(app.getHttpServer())
+      .post('/auth/login')
+      .send({ username: 'EMP002', password: 'EmpPass123!' })
+      .expect(403);
+
+    const emp = usersByUsername.get('EMP002')!;
+    emp.status = UserStatus.SUSPENDED;
     await request(app.getHttpServer())
       .post('/auth/login')
       .send({ username: 'EMP002', password: 'EmpPass123!' })
