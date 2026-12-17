@@ -1,14 +1,29 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AppLayout } from './components/layout/AppLayout';
+import { EmployeeLayout } from './components/layout/EmployeeLayout';
+import { SupervisorLayout } from './components/layout/SupervisorLayout';
 import { NAV_ITEMS } from './components/layout/Sidebar';
 import { AuthProvider } from './context/AuthContext';
 import { AttendancePage } from './pages/AttendancePage';
+import { CreateEmployeePage } from './pages/CreateEmployeePage';
 import { DashboardPage } from './pages/DashboardPage';
 import { DepartmentsPage } from './pages/DepartmentsPage';
 import { DesignationsPage } from './pages/DesignationsPage';
+import { EmployeeAttendancePage } from './pages/employee/attendance/EmployeeAttendancePage';
+import { EmployeeDashboardPage } from './pages/employee/dashboard/EmployeeDashboardPage';
+import { EmployeeDocumentsPage } from './pages/employee/documents/EmployeeDocumentsPage';
+import { EmployeeProfilePage } from './pages/EmployeeProfilePage';
+import { EmployeeSettingsPage } from './pages/employee/settings/EmployeeSettingsPage';
 import { EmployeesPage } from './pages/EmployeesPage';
-import { LoginPage } from './pages/LoginPage';
+import { LoginPage } from './pages/auth/LoginPage';
 import { ModulePlaceholderPage } from './pages/ModulePlaceholderPage';
+import { SupervisorAllocationPage } from './pages/supervisor/requests/SupervisorAllocationPage';
+import { SupervisorAttendancePage } from './pages/supervisor/attendance/SupervisorAttendancePage';
+import { SupervisorDashboardPage } from './pages/supervisor/dashboard/SupervisorDashboardPage';
+import { SupervisorIssuesPage } from './pages/supervisor/requests/SupervisorIssuesPage';
+import { SupervisorMachinesPage } from './pages/supervisor/requests/SupervisorMachinesPage';
+import { SupervisorProductionPage } from './pages/supervisor/requests/SupervisorProductionPage';
+import { SupervisorTeamPage } from './pages/supervisor/team/SupervisorTeamPage';
 
 export function App() {
   return (
@@ -16,9 +31,55 @@ export function App() {
       <BrowserRouter>
         <Routes>
           <Route path="/login" element={<LoginPage />} />
+          <Route path="/employee" element={<EmployeeLayout />}>
+            <Route index element={<Navigate to="/employee/dashboard" replace />} />
+            <Route path="dashboard" element={<EmployeeDashboardPage />} />
+            <Route path="profile" element={<EmployeeProfilePage />} />
+            <Route path="attendance" element={<EmployeeAttendancePage />} />
+            <Route
+              path="leave"
+              element={<ModulePlaceholderPage title="My Leave" owner="Developer 2" />}
+            />
+            <Route
+              path="shifts"
+              element={<ModulePlaceholderPage title="My Shifts" owner="Developer 2" />}
+            />
+            <Route
+              path="overtime"
+              element={<ModulePlaceholderPage title="My Overtime" owner="Developer 2" />}
+            />
+            <Route
+              path="requests"
+              element={<ModulePlaceholderPage title="My Requests" owner="Developer 2" />}
+            />
+            <Route path="documents" element={<EmployeeDocumentsPage />} />
+            <Route path="settings" element={<EmployeeSettingsPage />} />
+          </Route>
+          <Route path="/supervisor" element={<SupervisorLayout />}>
+            <Route index element={<Navigate to="/supervisor/dashboard" replace />} />
+            <Route path="dashboard" element={<SupervisorDashboardPage />} />
+            <Route path="team" element={<SupervisorTeamPage />} />
+            <Route path="team/:id" element={<EmployeeProfilePage />} />
+            <Route path="attendance" element={<SupervisorAttendancePage />} />
+            <Route
+              path="shifts"
+              element={<ModulePlaceholderPage title="Shift Management" owner="Developer 2" />}
+            />
+            <Route
+              path="overtime"
+              element={<ModulePlaceholderPage title="Overtime" owner="Developer 2" />}
+            />
+            <Route path="allocation" element={<SupervisorAllocationPage />} />
+            <Route path="production" element={<SupervisorProductionPage />} />
+            <Route path="machines" element={<SupervisorMachinesPage />} />
+            <Route path="issues" element={<SupervisorIssuesPage />} />
+            <Route path="settings" element={<EmployeeSettingsPage />} />
+          </Route>
           <Route element={<AppLayout />}>
             <Route path="/" element={<DashboardPage />} />
             <Route path="/employees" element={<EmployeesPage />} />
+            <Route path="/employees/new" element={<CreateEmployeePage />} />
+            <Route path="/employees/:id" element={<EmployeeProfilePage />} />
             <Route path="/departments" element={<DepartmentsPage />} />
             <Route path="/designations" element={<DesignationsPage />} />
             <Route path="/attendance" element={<AttendancePage />} />
