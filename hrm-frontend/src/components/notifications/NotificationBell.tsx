@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Bell, BellRing, Check } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -15,7 +15,7 @@ export function NotificationBell() {
   const [items, setItems] = useState<InAppNotification[]>([]);
   const [pushStatus, setPushStatus] = useState<string | null>(null);
 
-  const loadNotifications = async () => {
+  const loadNotifications = useCallback(async () => {
     if (!user) return;
     try {
       const res = await notificationsApi.getInAppNotifications(1, 10, false);
@@ -23,11 +23,11 @@ export function NotificationBell() {
     } catch {
       // Non-blocking
     }
-  };
+  }, [user]);
 
   useEffect(() => {
     void loadNotifications();
-  }, [user?.id]);
+  }, [loadNotifications]);
 
   const unreadCount = items.filter((n) => !n.isRead).length;
 

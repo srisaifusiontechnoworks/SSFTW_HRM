@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { X } from 'lucide-react';
-import type { UpsertIdentityPayload } from '../api/employeeIdentity';
+import type { UpsertIdentityPayload } from '../../api/employeeIdentity';
 
 interface IdentityFormModalProps {
   onSubmit: (payload: UpsertIdentityPayload) => Promise<void>;

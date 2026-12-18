@@ -28,10 +28,10 @@ import {
   type GuardianRecord,
   guardiansApi,
 } from '../api/guardians';
-import { DocumentPreviewModal } from '../components/DocumentPreviewModal';
-import { DocumentUploadModal } from '../components/DocumentUploadModal';
-import { GuardianFormModal } from '../components/GuardianFormModal';
-import { IdentityFormModal } from '../components/IdentityFormModal';
+import { DocumentPreviewModal } from '../components/employees/DocumentPreviewModal';
+import { DocumentUploadModal } from '../components/employees/DocumentUploadModal';
+import { GuardianFormModal } from '../components/employees/GuardianFormModal';
+import { IdentityFormModal } from '../components/employees/IdentityFormModal';
 import { useAuth } from '../context/AuthContext';
 
 const PROFILE_TABS = [

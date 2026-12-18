@@ -1,6 +1,6 @@
 import { useState, type DragEvent, type FormEvent } from 'react';
 import { Upload, X } from 'lucide-react';
-import type { DocumentCategory } from '../api/employeeDocuments';
+import type { DocumentCategory } from '../../api/employeeDocuments';
 
 interface DocumentUploadModalProps {
   onUpload: (

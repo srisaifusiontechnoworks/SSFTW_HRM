@@ -1,7 +1,7 @@
 import { Navigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { CEOLeavePage } from '../ceo/leave/CEOLeavePage';
-import { EmployeeLeavePage } from '../employee/EmployeeLeavePage';
+import { EmployeeLeavePage } from '../employee/leave/EmployeeLeavePage';
 import { HrLeavePage } from '../hr/leave/HrLeavePage';
 import { SupervisorLeavePage } from '../supervisor/leave/SupervisorLeavePage';
 

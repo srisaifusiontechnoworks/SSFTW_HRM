@@ -3,7 +3,7 @@ import { X } from 'lucide-react';
 import type {
   CreateGuardianPayload,
   GuardianRecord,
-} from '../api/guardians';
+} from '../../api/guardians';
 
 interface GuardianFormModalProps {
   initial?: GuardianRecord | null;
