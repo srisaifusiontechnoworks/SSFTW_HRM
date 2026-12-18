@@ -1,19 +1,4 @@
-file:///D:/SSFTW%20HRM/hrm-backend/node_modules/@nestjs/platform-express/adapters/express-adapter.js:256:32)
-    at file:///D:/SSFTW%20HRM/hrm-backend/node_modules/@nestjs/core/nest-application.js:323:30
-    at new Promise (<anonymous>)
-    at NestApplication.listen (file:///D:/SSFTW%20HRM/hrm-backend/node_modules/@nestjs/core/nest-application.js:313:16) 
-    at async bootstrap (D:\SSFTW HRM\hrm-backend\src\main.ts:24:3)
-    at async <anonymous> (D:\SSFTW HRM\hrm-backend\src\main.ts:26:1) {
-  code: 'EADDRINUSE',
-  errno: -4091,
-  syscall: 'listen',
-  address: '::',
-  port: 3000
-}
-
-Node.js v25.2.1
-
- Error  The application exited with code 1. Waiting for file changes before restarting..-- CreateEnum
+-- CreateEnum
 CREATE TYPE "UserCategory" AS ENUM ('CEO', 'HR', 'PRODUCTION_MANAGER', 'EMPLOYEE');
 
 -- CreateEnum

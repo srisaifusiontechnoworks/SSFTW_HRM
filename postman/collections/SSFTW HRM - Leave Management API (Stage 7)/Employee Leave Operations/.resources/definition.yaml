@@ -1,0 +1,8 @@
+$kind: collection
+auth:
+  - id: b2b235b9-2327-490f-88d6-5f26c8c959df
+    type: bearer
+    name: bearer auth
+    credentials:
+      token: "{{employeeToken}}"
+order: 2000

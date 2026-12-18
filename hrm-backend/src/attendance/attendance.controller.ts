@@ -172,7 +172,10 @@ export class AttendanceController {
     },
   })
   @ApiResponse({ status: 201, description: 'CSV import summary' })
-  importCsv(@Body() body: CsvImportDto) {
-    return this.attendanceService.importCsv(body?.csv);
+  importCsv(
+    @Body() body: CsvImportDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.attendanceService.importCsv(body?.csv, user?.id);
   }
 }

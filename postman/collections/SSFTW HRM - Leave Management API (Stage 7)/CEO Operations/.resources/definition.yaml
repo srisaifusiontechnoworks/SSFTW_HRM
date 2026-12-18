@@ -1,0 +1,8 @@
+$kind: collection
+auth:
+  - id: 8739ab84-661f-4559-80f8-61d868d96035
+    type: bearer
+    name: bearer auth
+    credentials:
+      token: "{{ceoToken}}"
+order: 5000

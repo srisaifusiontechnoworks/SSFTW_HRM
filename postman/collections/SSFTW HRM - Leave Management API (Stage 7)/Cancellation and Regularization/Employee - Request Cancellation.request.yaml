@@ -1,0 +1,23 @@
+$kind: http-request
+url: "{{baseUrl}}/leaves/my-requests/{{leaveRequestId}}/cancellation"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: text
+  content: |-
+    {
+      "reason": "Plans changed"
+    }
+auth:
+  type: bearer
+  credentials:
+    token: "{{employeeToken}}"
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status is 201', () => pm.response.to.have.status(201));
+      const j = pm.response.json();
+      pm.environment.set('cancellationId', j.id);
+    language: text/javascript
+order: 1000

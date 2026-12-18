@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import {
   AttendanceStatus,
@@ -13,6 +14,7 @@ import {
   UserStatus,
 } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { LeavesService } from '../leaves/leaves.service.js';
 import {
   AttendanceIngestionService,
   normalizeUtcDate,
@@ -62,6 +64,7 @@ export class AttendanceService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly ingestionService: AttendanceIngestionService,
+    @Optional() private readonly leavesService?: LeavesService,
   ) {}
 
   async findAll(query: ListAttendanceQueryDto) {
@@ -339,7 +342,7 @@ export class AttendanceService {
       );
     }
 
-    return this.prisma.$transaction(async (tx) => {
+    const created = await this.prisma.$transaction(async (tx) => {
       const created = await tx.attendance.create({
         data: {
           employeeId,
@@ -363,6 +366,12 @@ export class AttendanceService {
 
       return created;
     });
+    await this.triggerLeaveRecalculation(
+      created.employeeId,
+      created.date,
+      actorUserId,
+    );
+    return created;
   }
 
   async correctAttendance(
@@ -422,7 +431,7 @@ export class AttendanceService {
         typeof dto.notes === 'string' ? dto.notes.trim() || null : null;
     }
 
-    return this.prisma.$transaction(async (tx) => {
+    const updated = await this.prisma.$transaction(async (tx) => {
       const updated = await tx.attendance.update({
         where: { id },
         data,
@@ -453,9 +462,15 @@ export class AttendanceService {
 
       return updated;
     });
+    await this.triggerLeaveRecalculation(
+      updated.employeeId,
+      updated.date,
+      actorUserId,
+    );
+    return updated;
   }
 
-  async importCsv(csvContent: string) {
+  async importCsv(csvContent: string, actorUserId?: string | null) {
     if (typeof csvContent !== 'string' || !csvContent.trim()) {
       throw new BadRequestException('csv content is required');
     }
@@ -475,6 +490,7 @@ export class AttendanceService {
     let skipped = 0;
     let failed = 0;
     const errors: Array<{ row: number; message: string }> = [];
+    const recalcTargets = new Map<string, { employeeId: string; date: Date }>();
 
     for (let i = startIndex; i < lines.length; i++) {
       const rowNum = i + 1;
@@ -509,12 +525,22 @@ export class AttendanceService {
       }
 
       try {
-        await this.ingestionService.ingestPunch({
+        const ingested = (await this.ingestionService.ingestPunch({
           employeeCode,
           punchTime,
           punchType: punchTypeStr as PunchType,
           source: PunchSource.CSV_IMPORT,
-        });
+        })) as unknown as { attendance?: { employeeId: string; date: Date } };
+        if (ingested?.attendance?.employeeId && ingested.attendance.date) {
+          const dIso = ingested.attendance.date.toISOString().slice(0, 10);
+          recalcTargets.set(
+            `${ingested.attendance.employeeId}:${dIso}`,
+            {
+              employeeId: ingested.attendance.employeeId,
+              date: ingested.attendance.date,
+            },
+          );
+        }
         imported += 1;
       } catch (err) {
         if (err instanceof ConflictException) {
@@ -529,6 +555,14 @@ export class AttendanceService {
       }
     }
 
+    for (const target of recalcTargets.values()) {
+      await this.triggerLeaveRecalculation(
+        target.employeeId,
+        target.date,
+        actorUserId ?? null,
+      );
+    }
+
     return {
       totalRows: lines.length - startIndex,
       imported,
@@ -536,5 +570,30 @@ export class AttendanceService {
       failed,
       errors,
     };
+  }
+
+  private async triggerLeaveRecalculation(
+    employeeId: string,
+    date: Date,
+    actorUserId: string | null,
+  ) {
+    if (!this.leavesService) return;
+    try {
+      await this.leavesService.recalculateForAttendanceDate(
+        employeeId,
+        date,
+        actorUserId,
+      );
+    } catch {
+      const dateIso = date.toISOString().slice(0, 10);
+      await this.prisma.notificationOutbox?.create?.({
+        data: {
+          eventType: 'LEAVE_ATTENDANCE_RECALCULATION',
+          recipientUserId: actorUserId ?? employeeId,
+          payload: { employeeId, dateIso, actorUserId },
+          idempotencyKey: `ATT_RECALC_RETRY:${employeeId}:${dateIso}:${Date.now()}`,
+        },
+      });
+    }
   }
 }

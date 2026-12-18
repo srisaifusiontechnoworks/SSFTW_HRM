@@ -1,0 +1,23 @@
+$kind: http-request
+url: "{{baseUrl}}/leaves/apply"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: text
+  content: |-
+    {
+      "startDate": "2026-12-15",
+      "endDate": "2026-12-15",
+      "isHalfDay": true,
+      "halfDaySession": "FIRST_HALF",
+      "reason": "Personal work"
+    }
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Status is 201', () => pm.response.to.have.status(201));
+      const j = pm.response.json();
+      pm.environment.set('leaveRequestId', j.id);
+    language: text/javascript
+order: 1000
