@@ -48,7 +48,7 @@ export function SupervisorLayout() {
     return <Navigate to="/login" replace />;
   }
 
-  if (user.category !== 'SUPERVISOR') {
+  if (user.category !== 'PRODUCTION_MANAGER') {
     return <Navigate to="/" replace />;
   }
 

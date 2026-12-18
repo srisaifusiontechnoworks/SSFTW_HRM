@@ -1,4 +1,4 @@
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Navigate, Outlet, Route, Routes } from 'react-router-dom';
 import { AppLayout } from './components/layout/AppLayout';
 import { EmployeeLayout } from './components/layout/EmployeeLayout';
 import { SupervisorLayout } from './components/layout/SupervisorLayout';
@@ -13,6 +13,7 @@ import { DesignationsPage } from './pages/DesignationsPage';
 import { EmployeeAttendancePage } from './pages/employee/attendance/EmployeeAttendancePage';
 import { EmployeeDashboardPage } from './pages/employee/dashboard/EmployeeDashboardPage';
 import { EmployeeDocumentsPage } from './pages/employee/documents/EmployeeDocumentsPage';
+import { EmployeeLeavePage } from './pages/employee/leave/EmployeeLeavePage';
 import { EmployeeProfilePage } from './pages/EmployeeProfilePage';
 import { EmployeeSettingsPage } from './pages/employee/settings/EmployeeSettingsPage';
 import { EmployeesPage } from './pages/EmployeesPage';
@@ -42,7 +43,11 @@ export function App() {
             <Route path="attendance" element={<EmployeeAttendancePage />} />
             <Route
               path="leave"
-              element={<ModulePlaceholderPage title="My Leave" owner="Developer 2" />}
+              element={
+                <RoleRoute allowedCategories={['EMPLOYEE']}>
+                  <EmployeeLeavePage />
+                </RoleRoute>
+              }
             />
             <Route
               path="shifts"
@@ -81,12 +86,20 @@ export function App() {
           </Route>
           <Route element={<AppLayout />}>
             <Route path="/" element={<DashboardPage />} />
-            <Route path="/employees" element={<EmployeesPage />} />
-            <Route path="/employees/new" element={<CreateEmployeePage />} />
-            <Route path="/employees/:id" element={<EmployeeProfilePage />} />
-            <Route path="/departments" element={<DepartmentsPage />} />
-            <Route path="/designations" element={<DesignationsPage />} />
-            <Route path="/attendance" element={<AttendancePage />} />
+            <Route
+              element={
+                <RoleRoute allowedCategories={['HR', 'CEO']}>
+                  <Outlet />
+                </RoleRoute>
+              }
+            >
+              <Route path="/employees" element={<EmployeesPage />} />
+              <Route path="/employees/new" element={<CreateEmployeePage />} />
+              <Route path="/employees/:id" element={<EmployeeProfilePage />} />
+              <Route path="/departments" element={<DepartmentsPage />} />
+              <Route path="/designations" element={<DesignationsPage />} />
+              <Route path="/attendance" element={<AttendancePage />} />
+            </Route>
             <Route
               path="/leave"
               element={

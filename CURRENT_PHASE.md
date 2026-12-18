@@ -1,6 +1,11 @@
 # Current Phase
 
 - **Active Phase**: Phase 2 – HRM Core Operations (`2.7 Leave Management – UAT & Stabilization`)
+- **Latest Security & Route Stabilization (Task M5.4 – 18-12-2026)**:
+  - Fixed `SupervisorLayout.tsx` category check from `'SUPERVISOR'` to `'PRODUCTION_MANAGER'` so Production Managers can access `/supervisor/*`.
+  - Added parent-level `<RoleRoute allowedCategories={['HR', 'CEO']}>` in `App.tsx` around `/employees`, `/employees/new`, `/employees/:id`, `/departments`, `/designations`, and `/attendance`.
+  - Confirmed `/leave` (`LeaveRoleDispatcher`) remains accessible to `EMPLOYEE`, `PRODUCTION_MANAGER`, `HR`, and `CEO`, and `/employee/leave` remains `EMPLOYEE`-only.
+  - Files changed: `hrm-frontend/src/components/layout/SupervisorLayout.tsx`, `hrm-frontend/src/App.tsx`, `CURRENT_PHASE.md` (frontend build & lint verified).
 - **Current UAT State**:
   - `4D.6`: **Blocked** – UAT account provisioning (`PrismaClientValidationError: Unknown field hrSubrole for select statement on model User` in `hrm-backend/scripts/provision-uat.ts`).
   - `4D.6.1`: **Investigation completed** (read-only schema & RBAC investigation confirmed `User` has `category: 'HR'` and no `hrSubrole` column).
