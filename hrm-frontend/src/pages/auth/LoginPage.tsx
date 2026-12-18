@@ -1,9 +1,9 @@
 import { useState, type FormEvent } from 'react';
 import { BarChart3, Lock, User } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
-import { LanguageSelector } from '../components/common/LanguageSelector';
-import { useAuth } from '../context/AuthContext';
-import { useI18n } from '../i18n/I18nContext';
+import { LanguageSelector } from '../../components/common/LanguageSelector';
+import { useAuth } from '../../context/AuthContext';
+import { useI18n } from '../../i18n/I18nContext';
 
 export function LoginPage() {
   const { login } = useAuth();

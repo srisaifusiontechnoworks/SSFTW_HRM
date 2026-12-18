@@ -1,10 +1,20 @@
 import { useState } from 'react';
-import { Outlet } from 'react-router-dom';
+import { Navigate, Outlet } from 'react-router-dom';
+import { useAuth } from '../../context/AuthContext';
 import { Sidebar } from './Sidebar';
 import { Topbar } from './Topbar';
 
 export function AppLayout() {
+  const { user, isLoading } = useAuth();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+
+  if (!isLoading && user?.category === 'EMPLOYEE') {
+    return <Navigate to="/employee/dashboard" replace />;
+  }
+
+  if (!isLoading && user?.category === 'SUPERVISOR') {
+    return <Navigate to="/supervisor/dashboard" replace />;
+  }
 
   return (
     <div className="flex min-h-screen bg-zinc-50 text-zinc-900">

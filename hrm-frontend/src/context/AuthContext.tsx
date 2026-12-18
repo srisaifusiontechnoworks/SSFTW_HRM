@@ -11,16 +11,19 @@ export interface AuthUser {
   id: string;
   username: string;
   email: string | null;
-  category: 'CEO' | 'HR' | 'PRODUCTION_MANAGER' | 'EMPLOYEE';
+  category: 'CEO' | 'HR' | 'PRODUCTION_MANAGER' | 'SUPERVISOR' | 'EMPLOYEE';
   status: string;
   mustChangePassword: boolean;
   roles: string[];
+  departmentScopeIds?: string[];
+  effectivePermissions?: string[];
 }
 
 interface AuthContextValue {
   user: AuthUser | null;
   token: string | null;
   isLoading: boolean;
+  hasPermission: (code: string) => boolean;
   login: (username: string, password: string) => Promise<void>;
   logout: () => void;
 }
@@ -80,8 +83,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(null);
   };
 
+  const hasPermission = (code: string) =>
+    user?.effectivePermissions?.includes(code) ?? false;
+
   return (
-    <AuthContext.Provider value={{ user, token, isLoading, login, logout }}>
+    <AuthContext.Provider
+      value={{ user, token, isLoading, hasPermission, login, logout }}
+    >
       {children}
     </AuthContext.Provider>
   );
