@@ -5,6 +5,68 @@ import { PrismaService } from '../../prisma/prisma.service.js';
 export class PermissionEvaluationService {
   constructor(private readonly prisma: PrismaService) {}
 
+  async getEffectivePermissions(userId: string): Promise<string[]> {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        userRoles: {
+          select: {
+            role: {
+              select: {
+                rolePermissions: {
+                  select: {
+                    permission: {
+                      select: {
+                        code: true,
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+        userPermissions: {
+          select: {
+            granted: true,
+            permission: {
+              select: {
+                code: true,
+              },
+            },
+          },
+        },
+      },
+    });
+
+    if (!user) {
+      return [];
+    }
+
+    const deniedCodes = new Set<string>();
+    const effective = new Set<string>();
+
+    for (const userRole of user.userRoles ?? []) {
+      for (const rolePerm of userRole.role?.rolePermissions ?? []) {
+        effective.add(rolePerm.permission.code);
+      }
+    }
+
+    for (const override of user.userPermissions ?? []) {
+      if (override.granted) {
+        effective.add(override.permission.code);
+      } else {
+        deniedCodes.add(override.permission.code);
+      }
+    }
+
+    for (const denied of deniedCodes) {
+      effective.delete(denied);
+    }
+
+    return Array.from(effective).sort();
+  }
+
   /**
    * Evaluates whether `userId` holds every permission in `requiredPermissions`.
    *

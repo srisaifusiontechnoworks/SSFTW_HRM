@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import { type AttendanceRecord } from '../../../api/attendance';
 import { apiClient } from '../../../api/client';
 import { type EmployeeRecord, fetchMyProfile } from '../../../api/employees';
+import { SelfAttendanceCard } from '../../../components/SelfAttendanceCard';
 
 const COMPLETION_FIELDS: Array<keyof EmployeeRecord> = [
   'firstName',
@@ -115,6 +116,8 @@ export function EmployeeDashboardPage() {
           </div>
         </div>
       </div>
+
+      <SelfAttendanceCard />
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
         <div className="rounded-lg border border-zinc-200 bg-white p-5">

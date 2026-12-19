@@ -12,6 +12,7 @@ import {
 import { UserStatus } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import type { AuthenticatedUser, JwtPayload } from './auth.types.js';
+import { PermissionEvaluationService } from './services/permission-evaluation.service.js';
 
 // Precomputed dummy scrypt hash so unknown usernames still perform scrypt work
 const DUMMY_PASSWORD_HASH =
@@ -23,6 +24,7 @@ export class AuthService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly jwtService: JwtService,
+    private readonly permissionEvaluationService: PermissionEvaluationService,
   ) {}
 
   async login(username: string, password: string) {
@@ -165,7 +167,10 @@ export class AuthService {
     };
   }
 
-  getMe(user: AuthenticatedUser): AuthenticatedUser {
+  async getMe(user: AuthenticatedUser) {
+    const effectivePermissions =
+      await this.permissionEvaluationService.getEffectivePermissions(user.id);
+
     return {
       id: user.id,
       username: user.username,
@@ -174,6 +179,8 @@ export class AuthService {
       status: user.status,
       mustChangePassword: user.mustChangePassword,
       roles: user.roles,
+      departmentScopeIds: user.departmentScopeIds ?? [],
+      effectivePermissions,
     };
   }
 }

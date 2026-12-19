@@ -1,0 +1,41 @@
+services:
+  backend:
+    build:
+      context: ./hrm-backend
+      dockerfile: Dockerfile
+    container_name: ssftw_hrm_backend
+    restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    env_file:
+      - ./hrm-backend/.env.docker
+    environment:
+      PORT: 3000
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./hrm-backend/src:/app/src
+      - ./hrm-backend/prisma:/app/prisma
+      - hrm_backend_node_modules:/app/node_modules
+      - hrm_backend_documents:/app/storage/documents
+
+  frontend:
+    build:
+      context: ./hrm-frontend
+      dockerfile: Dockerfile
+    container_name: ssftw_hrm_frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    environment:
+      VITE_API_BASE_URL: http://localhost:3000
+    ports:
+      - "5173:5173"
+    volumes:
+      - ./hrm-frontend/src:/app/src
+      - hrm_frontend_node_modules:/app/node_modules
+
+volumes:
+  hrm_backend_node_modules:
+  hrm_frontend_node_modules:
+  hrm_backend_documents:

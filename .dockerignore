@@ -1,0 +1,10 @@
+.git
+.gitignore
+**/node_modules
+**/dist
+**/*.dump
+**/.env
+**/.env.*
+!*.env.example
+hrm-backend/src/generated/prisma
+*.log

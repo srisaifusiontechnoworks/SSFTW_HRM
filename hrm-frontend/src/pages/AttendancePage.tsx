@@ -8,9 +8,6 @@ import {
   Edit3,
   Eye,
   History,
-  LogIn,
-  LogOut,
-  Plus,
   Upload,
   UserCheck,
   Users,
@@ -280,31 +277,10 @@ export function AttendancePage() {
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => setPunchModal('CHECK_IN')}
-            className="inline-flex items-center gap-1.5 rounded-md border border-zinc-300 bg-white px-3 py-2 text-xs font-semibold text-zinc-900 hover:bg-zinc-100"
-          >
-            <LogIn className="h-4 w-4" /> Check In
-          </button>
-          <button
-            type="button"
-            onClick={() => setPunchModal('CHECK_OUT')}
-            className="inline-flex items-center gap-1.5 rounded-md border border-zinc-300 bg-white px-3 py-2 text-xs font-semibold text-zinc-900 hover:bg-zinc-100"
-          >
-            <LogOut className="h-4 w-4" /> Check Out
-          </button>
-          <button
-            type="button"
             onClick={() => setShowCsvModal(true)}
             className="inline-flex items-center gap-1.5 rounded-md border border-zinc-300 bg-white px-3 py-2 text-xs font-semibold text-zinc-900 hover:bg-zinc-100"
           >
             <Upload className="h-4 w-4" /> Import CSV
-          </button>
-          <button
-            type="button"
-            onClick={() => setShowManualModal(true)}
-            className="inline-flex items-center gap-1.5 rounded-md bg-zinc-950 px-3 py-2 text-xs font-semibold text-yellow-400 hover:bg-zinc-800"
-          >
-            <Plus className="h-4 w-4" /> Manual Entry
           </button>
         </div>
       </div>

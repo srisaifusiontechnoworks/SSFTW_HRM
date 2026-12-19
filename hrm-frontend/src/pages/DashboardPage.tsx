@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { apiClient } from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import { SelfAttendanceCard } from '../components/SelfAttendanceCard';
 
 interface DepartmentItem {
   id: string;
@@ -177,6 +178,7 @@ export function DashboardPage() {
 
   return (
     <div className="space-y-6">
+      <SelfAttendanceCard />
       {/* Top KPI Cards */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <div className="rounded-lg border border-zinc-200 bg-white p-5">

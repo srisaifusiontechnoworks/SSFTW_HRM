@@ -15,6 +15,7 @@ enum UserCategory {
   CEO
   HR
   PRODUCTION_MANAGER
+  SUPERVISOR
   EMPLOYEE
 }
 
@@ -65,6 +66,39 @@ enum PunchSource {
   BIOMETRIC
 }
 
+enum Gender {
+  MALE
+  FEMALE
+  OTHER
+}
+
+enum MaritalStatus {
+  SINGLE
+  MARRIED
+  DIVORCED
+  WIDOWED
+}
+
+enum EmploymentType {
+  FULL_TIME
+  PART_TIME
+  CONTRACT
+  INTERN
+}
+
+enum IdentityVerificationStatus {
+  PENDING
+  VERIFIED
+  REJECTED
+}
+
+enum DocumentCategory {
+  PHOTO
+  IDENTITY
+  EDUCATION
+  EMPLOYMENT
+}
+
 // ---------------------------------------------------------------------------
 // Identity & Access Control (RBAC)
 // ---------------------------------------------------------------------------
@@ -98,12 +132,14 @@ model User {
   departmentScopes UserDepartmentScope[]
 
   // Audit & operational relations
-  assignedRoles       UserRole[]       @relation("UserRoleAssigner")
-  assignedPermissions UserPermission[] @relation("UserPermissionAssigner")
-  approvedLeaves      LeaveRequest[]   @relation("LeaveApprover")
-  processedPayrolls   PayrollRun[]     @relation("PayrollProcessor")
-  approvedPayrolls    PayrollRun[]     @relation("PayrollApprover")
-  updatedSettings     SystemSetting[]  @relation("SystemSettingUpdater")
+  assignedRoles       UserRole[]         @relation("UserRoleAssigner")
+  assignedPermissions UserPermission[]   @relation("UserPermissionAssigner")
+  approvedLeaves      LeaveRequest[]     @relation("LeaveApprover")
+  processedPayrolls   PayrollRun[]       @relation("PayrollProcessor")
+  approvedPayrolls    PayrollRun[]       @relation("PayrollApprover")
+  updatedSettings     SystemSetting[]    @relation("SystemSettingUpdater")
+  verifiedIdentities  EmployeeIdentity[] @relation("IdentityVerifier")
+  uploadedDocuments   EmployeeDocument[] @relation("DocumentUploader")
   auditLogs           AuditLog[]
 
   @@index([category])
@@ -246,34 +282,101 @@ model UserDepartmentScope {
 }
 
 model Employee {
-  id               String           @id @default(cuid())
-  employeeCode     String           @unique
-  firstName        String
-  lastName         String
-  phone            String?
-  designation      String
-  designationId    String?
-  departmentId     String?
-  employmentStatus EmploymentStatus @default(ACTIVE)
-  hireDate         DateTime
-  baseSalary       Decimal          @db.Decimal(12, 2)
-  createdAt        DateTime         @default(now())
-  updatedAt        DateTime         @updatedAt
+  id                    String           @id @default(cuid())
+  employeeCode          String           @unique
+  firstName             String
+  lastName              String
+  phone                 String?
+  dateOfBirth           DateTime?        @db.Date
+  gender                Gender?
+  maritalStatus         MaritalStatus?
+  bloodGroup            String?
+  address               String?
+  emergencyContactName  String?
+  emergencyContactPhone String?
+  designation           String
+  designationId         String?
+  departmentId          String?
+  employmentType        EmploymentType   @default(FULL_TIME)
+  employmentStatus      EmploymentStatus @default(ACTIVE)
+  hireDate              DateTime
+  baseSalary            Decimal          @db.Decimal(12, 2)
+  createdAt             DateTime         @default(now())
+  updatedAt             DateTime         @updatedAt
 
   // Mandatory 1-to-1 relationship with User
   userId String @unique
   user   User   @relation(fields: [userId], references: [id], onDelete: Restrict)
 
-  department        Department?       @relation(fields: [departmentId], references: [id], onDelete: SetNull)
-  designationRef    Designation?      @relation(fields: [designationId], references: [id], onDelete: SetNull)
+  department        Department?        @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  designationRef    Designation?       @relation(fields: [designationId], references: [id], onDelete: SetNull)
   attendances       Attendance[]
   attendancePunches AttendancePunch[]
   leaveRequests     LeaveRequest[]
   payslips          Payslip[]
+  guardians         EmployeeGuardian[]
+  identity          EmployeeIdentity?
+  documents         EmployeeDocument[]
 
   @@index([departmentId])
   @@index([designationId])
   @@index([employmentStatus])
+}
+
+model EmployeeGuardian {
+  id           String   @id @default(cuid())
+  employeeId   String
+  priority     Int
+  fullName     String
+  relationship String
+  phone        String
+  address      String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  employee Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@unique([employeeId, priority])
+  @@index([employeeId])
+}
+
+model EmployeeIdentity {
+  id                 String                     @id @default(cuid())
+  employeeId         String                     @unique
+  panEncrypted       String?
+  panMasked          String?
+  panHash            String?                    @unique
+  aadhaarEncrypted   String?
+  aadhaarMasked      String?
+  aadhaarHash        String?                    @unique
+  verificationStatus IdentityVerificationStatus @default(PENDING)
+  verifiedById       String?
+  verifiedAt         DateTime?
+  createdAt          DateTime                   @default(now())
+  updatedAt          DateTime                   @updatedAt
+
+  employee   Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  verifiedBy User?    @relation("IdentityVerifier", fields: [verifiedById], references: [id], onDelete: SetNull)
+
+  @@index([verificationStatus])
+}
+
+model EmployeeDocument {
+  id           String           @id @default(cuid())
+  employeeId   String
+  category     DocumentCategory
+  title        String
+  storageKey   String           @unique
+  mimeType     String
+  fileSize     Int
+  checksum     String?
+  uploadedById String?
+  createdAt    DateTime         @default(now())
+
+  employee   Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  uploadedBy User?    @relation("DocumentUploader", fields: [uploadedById], references: [id], onDelete: SetNull)
+
+  @@index([employeeId, category])
 }
 
 model Attendance {
@@ -402,4 +505,115 @@ model AuditLog {
   @@index([userId])
   @@index([resource, targetId])
   @@index([createdAt])
+}
+
+enum MachineStatus {
+  RUNNING
+  IDLE
+  MAINTENANCE
+  BREAKDOWN
+}
+
+enum ProductionTaskStatus {
+  PENDING
+  IN_PROGRESS
+  COMPLETED
+  ON_HOLD
+}
+
+enum IssuePriority {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+enum IssueStatus {
+  OPEN
+  IN_PROGRESS
+  RESOLVED
+  CLOSED
+}
+
+model WorkCentre {
+  id           String   @id @default(cuid())
+  code         String   @unique
+  name         String
+  departmentId String
+  supervisorId String?
+  status       String   @default("ACTIVE")
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  machines Machine[]
+  tasks    ProductionTask[]
+  issues   OperationalIssue[]
+
+  @@index([departmentId])
+  @@index([supervisorId])
+}
+
+model Machine {
+  id           String        @id @default(cuid())
+  code         String        @unique
+  name         String
+  category     String
+  location     String?
+  workCentreId String
+  status       MachineStatus @default(IDLE)
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+
+  workCentre WorkCentre         @relation(fields: [workCentreId], references: [id], onDelete: Restrict)
+  tasks      ProductionTask[]
+  issues     OperationalIssue[]
+
+  @@index([workCentreId])
+  @@index([status])
+}
+
+model ProductionTask {
+  id                 String               @id @default(cuid())
+  taskCode           String               @unique
+  title              String
+  workCentreId       String
+  machineId          String?
+  assignedEmployeeId String?
+  plannedQty         Int
+  completedQty       Int                  @default(0)
+  status             ProductionTaskStatus @default(PENDING)
+  createdAt          DateTime             @default(now())
+  updatedAt          DateTime             @updatedAt
+
+  workCentre WorkCentre @relation(fields: [workCentreId], references: [id], onDelete: Restrict)
+  machine    Machine?   @relation(fields: [machineId], references: [id], onDelete: SetNull)
+
+  @@index([workCentreId])
+  @@index([machineId])
+  @@index([assignedEmployeeId])
+  @@index([status])
+}
+
+model OperationalIssue {
+  id              String        @id @default(cuid())
+  title           String
+  description     String?
+  workCentreId    String
+  machineId       String?
+  reportedById    String?
+  assignedToId    String?
+  priority        IssuePriority @default(MEDIUM)
+  status          IssueStatus   @default(OPEN)
+  resolutionNotes String?
+  resolvedAt      DateTime?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  workCentre WorkCentre @relation(fields: [workCentreId], references: [id], onDelete: Restrict)
+  machine    Machine?   @relation(fields: [machineId], references: [id], onDelete: SetNull)
+
+  @@index([workCentreId])
+  @@index([machineId])
+  @@index([status])
+  @@index([priority])
 }

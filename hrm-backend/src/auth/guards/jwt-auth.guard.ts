@@ -64,6 +64,11 @@ export class JwtAuthGuard implements CanActivate {
             },
           },
         },
+        departmentScopes: {
+          select: {
+            departmentId: true,
+          },
+        },
       },
     });
 
@@ -83,6 +88,9 @@ export class JwtAuthGuard implements CanActivate {
       status: user.status,
       mustChangePassword: user.mustChangePassword,
       roles: user.userRoles.map((ur) => ur.role.code),
+      departmentScopeIds: (user.departmentScopes ?? []).map(
+        (ds) => ds.departmentId,
+      ),
     };
 
     const allowPending = this.reflector.getAllAndOverride<boolean>(

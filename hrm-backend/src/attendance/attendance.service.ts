@@ -5,11 +5,13 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import type { AuthenticatedUser } from '../auth/auth.types.js';
 import {
   AttendanceStatus,
   type Prisma,
   PunchSource,
   PunchType,
+  UserCategory,
   UserStatus,
 } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -64,7 +66,19 @@ export class AttendanceService {
     private readonly ingestionService: AttendanceIngestionService,
   ) {}
 
-  async findAll(query: ListAttendanceQueryDto) {
+  private getSupervisorScope(actor?: AuthenticatedUser): string[] | null {
+    if (actor?.category !== UserCategory.SUPERVISOR) {
+      return null;
+    }
+    const scopeIds = actor.departmentScopeIds ?? [];
+    if (scopeIds.length === 0) {
+      throw new ForbiddenException('No department scope assigned');
+    }
+    return scopeIds;
+  }
+
+  async findAll(query: ListAttendanceQueryDto, actor?: AuthenticatedUser) {
+    const scopeIds = this.getSupervisorScope(actor);
     const page =
       query?.page !== undefined ? Number(query.page) : DEFAULT_PAGE;
     const limit =
@@ -105,11 +119,21 @@ export class AttendanceService {
     const departmentId =
       typeof query?.departmentId === 'string' ? query.departmentId.trim() : '';
 
+    if (scopeIds && departmentId && !scopeIds.includes(departmentId)) {
+      throw new ForbiddenException('Access denied for the requested department');
+    }
+
+    const employeeDeptFilter: Prisma.EmployeeWhereInput | undefined = scopeIds
+      ? { departmentId: departmentId ? departmentId : { in: scopeIds } }
+      : departmentId
+        ? { departmentId }
+        : undefined;
+
     const where: Prisma.AttendanceWhereInput = {
       ...(dateFilter ? { date: dateFilter } : {}),
       ...(employeeId ? { employeeId } : {}),
       ...(statusFilter ? { status: statusFilter } : {}),
-      ...(departmentId ? { employee: { departmentId } } : {}),
+      ...(employeeDeptFilter ? { employee: employeeDeptFilter } : {}),
     };
 
     const skip = (page - 1) * limit;
@@ -147,7 +171,8 @@ export class AttendanceService {
     };
   }
 
-  async findOne(id: string) {
+  async findOne(id: string, actor?: AuthenticatedUser) {
+    const scopeIds = this.getSupervisorScope(actor);
     const attendance = await this.prisma.attendance.findUnique({
       where: { id },
       include: {
@@ -157,6 +182,7 @@ export class AttendanceService {
             employeeCode: true,
             firstName: true,
             lastName: true,
+            departmentId: true,
             department: { select: { id: true, name: true } },
           },
         },
@@ -170,18 +196,41 @@ export class AttendanceService {
       throw new NotFoundException('Attendance record not found');
     }
 
+    if (
+      scopeIds &&
+      (!attendance.employee.departmentId ||
+        !scopeIds.includes(attendance.employee.departmentId))
+    ) {
+      throw new ForbiddenException(
+        'Access denied outside assigned department scope',
+      );
+    }
+
     return attendance;
   }
 
-  async findByEmployee(employeeId: string, query: ListAttendanceQueryDto) {
+  async findByEmployee(
+    employeeId: string,
+    query: ListAttendanceQueryDto,
+    actor?: AuthenticatedUser,
+  ) {
+    const scopeIds = this.getSupervisorScope(actor);
     const employee = await this.prisma.employee.findUnique({
       where: { id: employeeId },
-      select: { id: true },
+      select: { id: true, departmentId: true },
     });
     if (!employee) {
       throw new NotFoundException('Employee not found');
     }
-    return this.findAll({ ...query, employeeId });
+    if (
+      scopeIds &&
+      (!employee.departmentId || !scopeIds.includes(employee.departmentId))
+    ) {
+      throw new ForbiddenException(
+        'Access denied outside assigned department scope',
+      );
+    }
+    return this.findAll({ ...query, employeeId }, actor);
   }
 
   async findMyAttendance(userId: string, query: ListAttendanceQueryDto) {
@@ -195,7 +244,25 @@ export class AttendanceService {
     return this.findAll({ ...query, employeeId: employee.id });
   }
 
-  async getDailySummary(dateStr?: string) {
+  async findMyAttendanceById(userId: string, id: string) {
+    const employee = await this.prisma.employee.findUnique({
+      where: { userId },
+      select: { id: true },
+    });
+    if (!employee) {
+      throw new NotFoundException('Employee profile not found');
+    }
+    const record = await this.findOne(id);
+    if (record.employeeId !== employee.id) {
+      throw new ForbiddenException(
+        'Employees can only view their own attendance details',
+      );
+    }
+    return record;
+  }
+
+  async getDailySummary(dateStr?: string, actor?: AuthenticatedUser) {
+    const scopeIds = this.getSupervisorScope(actor);
     const targetDate = dateStr ? new Date(dateStr) : new Date();
     if (Number.isNaN(targetDate.getTime())) {
       throw new BadRequestException('Invalid date parameter');
@@ -203,7 +270,12 @@ export class AttendanceService {
     const dateOnly = normalizeUtcDate(targetDate);
 
     const records = await this.prisma.attendance.findMany({
-      where: { date: dateOnly },
+      where: {
+        date: dateOnly,
+        ...(scopeIds
+          ? { employee: { departmentId: { in: scopeIds } } }
+          : {}),
+      },
       select: {
         status: true,
         employee: {
@@ -259,120 +331,98 @@ export class AttendanceService {
     };
   }
 
-  checkIn(dto: PunchDto) {
-    const employeeId =
-      typeof dto?.employeeId === 'string' ? dto.employeeId.trim() : '';
-    const punchTime = dto?.punchTime ? new Date(dto.punchTime) : new Date();
-    return this.ingestionService.ingestPunch({
-      employeeId,
-      punchTime,
-      punchType: PunchType.CHECK_IN,
-      source: PunchSource.MANUAL,
-      notes: dto?.notes?.trim() || undefined,
-    });
+  private formatTestNotes(notes?: string | null): string | undefined {
+    const trimmed = notes?.trim() || '';
+    const isTestEnabled =
+      process.env.NODE_ENV !== 'production' &&
+      process.env.ALLOW_TEST_ATTENDANCE_DATA === 'true';
+    if (!isTestEnabled) {
+      return trimmed || undefined;
+    }
+    if (trimmed.includes('[DEV_TEST_DATA]')) {
+      return trimmed;
+    }
+    return trimmed ? `[DEV_TEST_DATA] ${trimmed}` : '[DEV_TEST_DATA]';
   }
 
-  checkOut(dto: PunchDto) {
-    const employeeId =
-      typeof dto?.employeeId === 'string' ? dto.employeeId.trim() : '';
-    const punchTime = dto?.punchTime ? new Date(dto.punchTime) : new Date();
-    return this.ingestionService.ingestPunch({
-      employeeId,
-      punchTime,
-      punchType: PunchType.CHECK_OUT,
-      source: PunchSource.MANUAL,
-      notes: dto?.notes?.trim() || undefined,
-    });
+  private assertSelfAttendanceOnly(): never {
+    throw new ForbiddenException(
+      'Recording attendance on behalf of another employee is not permitted. Use /attendance/me/check-in or /attendance/me/check-out.',
+    );
   }
 
-  async createManual(dto: ManualAttendanceDto, actorUserId: string) {
-    const employeeId =
-      typeof dto?.employeeId === 'string' ? dto.employeeId.trim() : '';
-    if (!employeeId || !dto?.date) {
-      throw new BadRequestException('employeeId and date are required');
-    }
+  async checkIn(_dto: PunchDto, _actor?: AuthenticatedUser) {
+    this.assertSelfAttendanceOnly();
+  }
 
-    const parsedDate = new Date(dto.date);
-    if (Number.isNaN(parsedDate.getTime())) {
-      throw new BadRequestException('Valid date is required');
-    }
-    const dateOnly = normalizeUtcDate(parsedDate);
+  async checkOut(_dto: PunchDto, _actor?: AuthenticatedUser) {
+    this.assertSelfAttendanceOnly();
+  }
 
-    const status = dto?.status ?? AttendanceStatus.PRESENT;
-    if (!Object.values(AttendanceStatus).includes(status)) {
-      throw new BadRequestException('Invalid attendance status');
-    }
-
+  async selfCheckIn(userId: string) {
     const employee = await this.prisma.employee.findUnique({
-      where: { id: employeeId },
-      select: { id: true, user: { select: { status: true } } },
+      where: { userId },
+      select: { id: true },
     });
     if (!employee) {
-      throw new NotFoundException('Employee not found');
+      throw new NotFoundException('Employee profile not found');
     }
-    if (employee.user.status !== UserStatus.ACTIVE) {
-      throw new ForbiddenException(
-        'Cannot record attendance for an INACTIVE or SUSPENDED employee',
-      );
-    }
-
-    const existing = await this.prisma.attendance.findUnique({
-      where: { employeeId_date: { employeeId, date: dateOnly } },
+    return this.ingestionService.ingestPunch({
+      employeeId: employee.id,
+      punchTime: new Date(),
+      punchType: PunchType.CHECK_IN,
+      source: PunchSource.MANUAL,
+      notes: this.formatTestNotes(),
     });
-    if (existing) {
-      throw new ConflictException(
-        'Attendance record already exists for this employee and date',
-      );
-    }
+  }
 
-    const checkIn = dto.checkIn ? new Date(dto.checkIn) : null;
-    const checkOut = dto.checkOut ? new Date(dto.checkOut) : null;
-    if (checkIn && Number.isNaN(checkIn.getTime())) {
-      throw new BadRequestException('Invalid checkIn timestamp');
-    }
-    if (checkOut && Number.isNaN(checkOut.getTime())) {
-      throw new BadRequestException('Invalid checkOut timestamp');
-    }
-    if (checkIn && checkOut && checkOut < checkIn) {
-      throw new BadRequestException(
-        'checkOut cannot be earlier than checkIn',
-      );
-    }
-
-    return this.prisma.$transaction(async (tx) => {
-      const created = await tx.attendance.create({
-        data: {
-          employeeId,
-          date: dateOnly,
-          checkIn,
-          checkOut,
-          status,
-          notes: dto.notes?.trim() || null,
-        },
-      });
-
-      await tx.auditLog.create({
-        data: {
-          userId: actorUserId,
-          action: 'ATTENDANCE_MANUAL_CREATE',
-          resource: 'attendance',
-          targetId: created.id,
-          metadata: { status, date: dateOnly.toISOString().slice(0, 10) },
-        },
-      });
-
-      return created;
+  async selfCheckOut(userId: string) {
+    const employee = await this.prisma.employee.findUnique({
+      where: { userId },
+      select: { id: true },
     });
+    if (!employee) {
+      throw new NotFoundException('Employee profile not found');
+    }
+    return this.ingestionService.ingestPunch({
+      employeeId: employee.id,
+      punchTime: new Date(),
+      punchType: PunchType.CHECK_OUT,
+      source: PunchSource.MANUAL,
+      notes: this.formatTestNotes(),
+    });
+  }
+
+  async createManual(
+    _dto: ManualAttendanceDto,
+    _actorUserId: string,
+    _actor?: AuthenticatedUser,
+  ) {
+    this.assertSelfAttendanceOnly();
   }
 
   async correctAttendance(
     id: string,
     dto: CorrectAttendanceDto,
     actorUserId: string,
+    actor?: AuthenticatedUser,
   ) {
-    const existing = await this.prisma.attendance.findUnique({ where: { id } });
+    const scopeIds = this.getSupervisorScope(actor);
+    const existing = await this.prisma.attendance.findUnique({
+      where: { id },
+      include: { employee: { select: { departmentId: true } } },
+    });
     if (!existing) {
       throw new NotFoundException('Attendance record not found');
+    }
+    if (
+      scopeIds &&
+      (!existing.employee?.departmentId ||
+        !scopeIds.includes(existing.employee.departmentId))
+    ) {
+      throw new ForbiddenException(
+        'Access denied outside assigned department scope',
+      );
     }
 
     const hasAnyField =

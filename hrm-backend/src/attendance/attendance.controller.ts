@@ -49,13 +49,43 @@ export class AttendanceController {
     return this.attendanceService.findMyAttendance(user.id, query);
   }
 
+  @Get('me/:id')
+  @Permissions('self_attendance:read')
+  @ApiOperation({ summary: 'Get authenticated employee attendance detail with punches' })
+  @ApiResponse({ status: 200, description: 'Own attendance detail' })
+  findMyAttendanceById(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+  ) {
+    return this.attendanceService.findMyAttendanceById(user.id, id);
+  }
+
+  @Post('me/check-in')
+  @Permissions('self_attendance:punch')
+  @ApiOperation({ summary: 'Record personal check-in for authenticated user' })
+  @ApiResponse({ status: 201, description: 'Personal check-in recorded' })
+  selfCheckIn(@CurrentUser() user: AuthenticatedUser) {
+    return this.attendanceService.selfCheckIn(user.id);
+  }
+
+  @Post('me/check-out')
+  @Permissions('self_attendance:punch')
+  @ApiOperation({ summary: 'Record personal check-out for authenticated user' })
+  @ApiResponse({ status: 201, description: 'Personal check-out recorded' })
+  selfCheckOut(@CurrentUser() user: AuthenticatedUser) {
+    return this.attendanceService.selfCheckOut(user.id);
+  }
+
   @Get('summary')
   @Permissions('attendance:read')
   @ApiOperation({ summary: 'Get daily attendance summary with department counts' })
   @ApiQuery({ name: 'date', required: false, type: 'string', example: '2026-12-12' })
   @ApiResponse({ status: 200, description: 'Daily attendance summary' })
-  getDailySummary(@Query('date') date?: string) {
-    return this.attendanceService.getDailySummary(date);
+  getDailySummary(
+    @Query('date') date: string | undefined,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.attendanceService.getDailySummary(date, user);
   }
 
   @Get('employee/:employeeId')
@@ -66,8 +96,9 @@ export class AttendanceController {
   findByEmployee(
     @Param('employeeId') employeeId: string,
     @Query() query: ListAttendanceQueryDto,
+    @CurrentUser() user: AuthenticatedUser,
   ) {
-    return this.attendanceService.findByEmployee(employeeId, query);
+    return this.attendanceService.findByEmployee(employeeId, query, user);
   }
 
   @Get()
@@ -80,8 +111,11 @@ export class AttendanceController {
   @ApiQuery({ name: 'departmentId', required: false, type: 'string' })
   @ApiQuery({ name: 'status', required: false, enum: ['PRESENT', 'ABSENT', 'LATE', 'HALF_DAY', 'ON_LEAVE'] })
   @ApiResponse({ status: 200, description: 'Paginated attendance records' })
-  findAll(@Query() query: ListAttendanceQueryDto) {
-    return this.attendanceService.findAll(query);
+  findAll(
+    @Query() query: ListAttendanceQueryDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.attendanceService.findAll(query, user);
   }
 
   @Get(':id')
@@ -90,8 +124,8 @@ export class AttendanceController {
   @ApiParam({ name: 'id', type: 'string' })
   @ApiResponse({ status: 200, description: 'Attendance details' })
   @ApiResponse({ status: 404, description: 'Attendance record not found' })
-  findOne(@Param('id') id: string) {
-    return this.attendanceService.findOne(id);
+  findOne(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
+    return this.attendanceService.findOne(id, user);
   }
 
   @Post('check-in')
@@ -109,8 +143,8 @@ export class AttendanceController {
     },
   })
   @ApiResponse({ status: 201, description: 'Check-in recorded' })
-  checkIn(@Body() body: PunchDto) {
-    return this.attendanceService.checkIn(body);
+  checkIn(@Body() body: PunchDto, @CurrentUser() user: AuthenticatedUser) {
+    return this.attendanceService.checkIn(body, user);
   }
 
   @Post('check-out')
@@ -128,8 +162,8 @@ export class AttendanceController {
     },
   })
   @ApiResponse({ status: 201, description: 'Check-out recorded' })
-  checkOut(@Body() body: PunchDto) {
-    return this.attendanceService.checkOut(body);
+  checkOut(@Body() body: PunchDto, @CurrentUser() user: AuthenticatedUser) {
+    return this.attendanceService.checkOut(body, user);
   }
 
   @Post('manual')
@@ -140,7 +174,7 @@ export class AttendanceController {
     @CurrentUser() user: AuthenticatedUser,
     @Body() body: ManualAttendanceDto,
   ) {
-    return this.attendanceService.createManual(body, user.id);
+    return this.attendanceService.createManual(body, user.id, user);
   }
 
   @Patch(':id')
@@ -153,7 +187,7 @@ export class AttendanceController {
     @CurrentUser() user: AuthenticatedUser,
     @Body() body: CorrectAttendanceDto,
   ) {
-    return this.attendanceService.correctAttendance(id, body, user.id);
+    return this.attendanceService.correctAttendance(id, body, user.id, user);
   }
 
   @Post('import/csv')

@@ -2,12 +2,18 @@ import { randomBytes } from 'node:crypto';
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
+  InternalServerErrorException,
   NotFoundException,
 } from '@nestjs/common';
+import type { AuthenticatedUser } from '../auth/auth.types.js';
 import { hashPassword } from '../common/security/password.util.js';
 import {
   EmploymentStatus,
+  EmploymentType,
+  Gender,
+  MaritalStatus,
   type Prisma,
   UserCategory,
   UserStatus,
@@ -45,6 +51,22 @@ export interface UpdateSelfProfileDto {
   email?: string | null;
 }
 
+export interface CreateGuardianDto {
+  priority: number;
+  fullName: string;
+  relationship: string;
+  phone: string;
+  address?: string | null;
+}
+
+export interface UpdateGuardianDto {
+  priority?: number;
+  fullName?: string;
+  relationship?: string;
+  phone?: string;
+  address?: string | null;
+}
+
 const DEFAULT_PAGE = 1;
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 100;
@@ -54,10 +76,18 @@ const EMPLOYEE_PUBLIC_SELECT = {
   employeeCode: true,
   firstName: true,
   lastName: true,
+  dateOfBirth: true,
+  gender: true,
+  maritalStatus: true,
+  bloodGroup: true,
   phone: true,
+  address: true,
+  emergencyContactName: true,
+  emergencyContactPhone: true,
   designation: true,
   designationId: true,
   departmentId: true,
+  employmentType: true,
   employmentStatus: true,
   hireDate: true,
   baseSalary: true,
@@ -76,6 +106,17 @@ const EMPLOYEE_PUBLIC_SELECT = {
       name: true,
     },
   },
+  guardians: {
+    orderBy: { priority: 'asc' },
+    select: {
+      id: true,
+      priority: true,
+      fullName: true,
+      relationship: true,
+      phone: true,
+      address: true,
+    },
+  },
   user: {
     select: {
       id: true,
@@ -88,26 +129,40 @@ const EMPLOYEE_PUBLIC_SELECT = {
   },
 } as const;
 
+export interface GuardianInputDto {
+  priority: number;
+  fullName: string;
+  relationship: string;
+  phone: string;
+  address?: string;
+}
+
 export interface CreateEmployeeDto {
-  employeeCode: string;
   firstName: string;
   lastName: string;
   departmentId: string;
   designationId: string;
   hireDate: string;
   baseSalary: number;
+  dateOfBirth?: string;
+  gender?: Gender;
+  maritalStatus?: MaritalStatus;
+  bloodGroup?: string;
   phone?: string;
   email?: string;
+  address?: string;
+  emergencyContactName?: string;
+  emergencyContactPhone?: string;
+  employmentType?: EmploymentType;
   employmentStatus?: EmploymentStatus;
+  guardians?: GuardianInputDto[];
 }
 
 @Injectable()
 export class EmployeesService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async create(dto: CreateEmployeeDto) {
-    const employeeCode =
-      typeof dto?.employeeCode === 'string' ? dto.employeeCode.trim() : '';
+  async create(dto: CreateEmployeeDto, actor?: AuthenticatedUser) {
     const firstName =
       typeof dto?.firstName === 'string' ? dto.firstName.trim() : '';
     const lastName =
@@ -117,15 +172,9 @@ export class EmployeesService {
     const designationId =
       typeof dto?.designationId === 'string' ? dto.designationId.trim() : '';
 
-    if (
-      !employeeCode ||
-      !firstName ||
-      !lastName ||
-      !departmentId ||
-      !designationId
-    ) {
+    if (!firstName || !lastName || !departmentId || !designationId) {
       throw new BadRequestException(
-        'employeeCode, firstName, lastName, departmentId, and designationId are required',
+        'firstName, lastName, departmentId, and designationId are required',
       );
     }
 
@@ -141,12 +190,50 @@ export class EmployeesService {
       );
     }
 
-    const phone =
-      typeof dto?.phone === 'string' ? dto.phone.trim() || null : null;
-    const email =
-      typeof dto?.email === 'string' ? dto.email.trim() || null : null;
-    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      throw new BadRequestException('Invalid email format');
+    let dateOfBirth: Date | null = null;
+    if (dto?.dateOfBirth !== undefined && dto.dateOfBirth !== '') {
+      dateOfBirth = new Date(dto.dateOfBirth);
+      if (Number.isNaN(dateOfBirth.getTime()) || dateOfBirth >= new Date()) {
+        throw new BadRequestException('Valid past dateOfBirth is required');
+      }
+
+      const minAgeSetting = await this.prisma.systemSetting.findUnique({
+        where: { key: 'hr.min_employment_age' },
+      });
+      if (minAgeSetting) {
+        const minAge = Number(minAgeSetting.value);
+        if (!Number.isInteger(minAge) || minAge < 1 || minAge > 100) {
+          throw new BadRequestException(
+            'Invalid hr.min_employment_age system setting',
+          );
+        }
+        const ageDiffMs = hireDate.getTime() - dateOfBirth.getTime();
+        const ageYears = ageDiffMs / (365.25 * 24 * 60 * 60 * 1000);
+        if (ageYears < minAge) {
+          throw new BadRequestException(
+            `Employee must be at least ${minAge} years old`,
+          );
+        }
+      }
+    }
+
+    if (
+      dto?.gender !== undefined &&
+      !Object.values(Gender).includes(dto.gender)
+    ) {
+      throw new BadRequestException('Invalid gender');
+    }
+
+    if (
+      dto?.maritalStatus !== undefined &&
+      !Object.values(MaritalStatus).includes(dto.maritalStatus)
+    ) {
+      throw new BadRequestException('Invalid maritalStatus');
+    }
+
+    const employmentType = dto?.employmentType ?? EmploymentType.FULL_TIME;
+    if (!Object.values(EmploymentType).includes(employmentType)) {
+      throw new BadRequestException('Invalid employmentType');
     }
 
     const employmentStatus =
@@ -155,22 +242,54 @@ export class EmployeesService {
       throw new BadRequestException('Invalid employmentStatus');
     }
 
-    const [existingEmployee, existingUsername, existingEmail] =
-      await Promise.all([
-        this.prisma.employee.findUnique({ where: { employeeCode } }),
-        this.prisma.user.findUnique({ where: { username: employeeCode } }),
-        email
-          ? this.prisma.user.findUnique({ where: { email } })
-          : Promise.resolve(null),
-      ]);
-
-    if (existingEmployee || existingUsername) {
-      throw new ConflictException(
-        'Employee with this employeeCode already exists',
-      );
+    const phone =
+      typeof dto?.phone === 'string' ? dto.phone.trim() || null : null;
+    const email =
+      typeof dto?.email === 'string' ? dto.email.trim() || null : null;
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      throw new BadRequestException('Invalid email format');
     }
-    if (existingEmail) {
-      throw new ConflictException('User with this email already exists');
+
+    const guardians = dto?.guardians ?? [];
+    if (!Array.isArray(guardians) || guardians.length > 2) {
+      throw new BadRequestException('At most 2 guardians are allowed');
+    }
+    const seenPriorities = new Set<number>();
+    const normalizedGuardians = guardians.map((g) => {
+      if (g.priority !== 1 && g.priority !== 2) {
+        throw new BadRequestException('Guardian priority must be 1 or 2');
+      }
+      if (seenPriorities.has(g.priority)) {
+        throw new BadRequestException('Duplicate guardian priority');
+      }
+      seenPriorities.add(g.priority);
+
+      const gName = typeof g.fullName === 'string' ? g.fullName.trim() : '';
+      const gRel =
+        typeof g.relationship === 'string' ? g.relationship.trim() : '';
+      const gPhone = typeof g.phone === 'string' ? g.phone.trim() : '';
+      if (!gName || !gRel || !gPhone) {
+        throw new BadRequestException(
+          'Guardian fullName, relationship, and phone are required',
+        );
+      }
+      return {
+        priority: g.priority,
+        fullName: gName,
+        relationship: gRel,
+        phone: gPhone,
+        address:
+          typeof g.address === 'string' ? g.address.trim() || null : null,
+      };
+    });
+
+    if (email) {
+      const existingEmail = await this.prisma.user.findUnique({
+        where: { email },
+      });
+      if (existingEmail) {
+        throw new ConflictException('User with this email already exists');
+      }
     }
 
     const department = await this.prisma.department.findUnique({
@@ -196,6 +315,21 @@ export class EmployeesService {
     const passwordHash = hashPassword(temporaryPassword);
 
     return this.prisma.$transaction(async (tx) => {
+      const seqRows = await tx.$queryRaw<
+        Array<{ nextval: bigint | number | string }>
+      >`SELECT nextval('employee_code_seq') AS nextval`;
+      const employeeCode = `EMP-${Number(seqRows[0].nextval)}`;
+
+      const selfServiceRole = await tx.role.findUnique({
+        where: { code: 'EMPLOYEE_SELF_SERVICE' },
+        select: { id: true },
+      });
+      if (!selfServiceRole) {
+        throw new InternalServerErrorException(
+          'EMPLOYEE_SELF_SERVICE role is not configured',
+        );
+      }
+
       const user = await tx.user.create({
         data: {
           username: employeeCode,
@@ -215,19 +349,77 @@ export class EmployeesService {
         },
       });
 
+      await tx.userRole.upsert({
+        where: {
+          userId_roleId: {
+            userId: user.id,
+            roleId: selfServiceRole.id,
+          },
+        },
+        update: {},
+        create: {
+          userId: user.id,
+          roleId: selfServiceRole.id,
+        },
+      });
+
       const employee = await tx.employee.create({
         data: {
           employeeCode,
           firstName,
           lastName,
+          dateOfBirth,
+          gender: dto.gender ?? null,
+          maritalStatus: dto.maritalStatus ?? null,
+          bloodGroup:
+            typeof dto.bloodGroup === 'string'
+              ? dto.bloodGroup.trim() || null
+              : null,
           phone,
+          address:
+            typeof dto.address === 'string'
+              ? dto.address.trim() || null
+              : null,
+          emergencyContactName:
+            typeof dto.emergencyContactName === 'string'
+              ? dto.emergencyContactName.trim() || null
+              : null,
+          emergencyContactPhone:
+            typeof dto.emergencyContactPhone === 'string'
+              ? dto.emergencyContactPhone.trim() || null
+              : null,
           designation: designation.name,
           designationId: designation.id,
           departmentId: department.id,
+          employmentType,
           employmentStatus,
           hireDate,
           baseSalary,
           userId: user.id,
+          ...(normalizedGuardians.length > 0
+            ? {
+                guardians: {
+                  create: normalizedGuardians,
+                },
+              }
+            : {}),
+        },
+        include: {
+          guardians: { orderBy: { priority: 'asc' } },
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          userId: actor?.id ?? null,
+          action: 'EMPLOYEE_CREATE',
+          resource: 'employee',
+          targetId: employee.id,
+          metadata: {
+            employeeCode,
+            departmentId: department.id,
+            designationId: designation.id,
+          },
         },
       });
 
@@ -239,7 +431,7 @@ export class EmployeesService {
     });
   }
 
-  async findAll(query: ListEmployeesQueryDto) {
+  async findAll(query: ListEmployeesQueryDto, actor?: AuthenticatedUser) {
     const page =
       query?.page !== undefined ? Number(query.page) : DEFAULT_PAGE;
     const limit =
@@ -263,6 +455,21 @@ export class EmployeesService {
         ? query.designationId.trim()
         : '';
 
+    let departmentFilter: string | { in: string[] } | undefined =
+      departmentId || undefined;
+    if (actor?.category === UserCategory.SUPERVISOR) {
+      const scopeIds = actor.departmentScopeIds ?? [];
+      if (scopeIds.length === 0) {
+        throw new ForbiddenException('No department scope assigned');
+      }
+      if (departmentId && !scopeIds.includes(departmentId)) {
+        throw new ForbiddenException(
+          'Access denied for the requested department',
+        );
+      }
+      departmentFilter = departmentId ? departmentId : { in: scopeIds };
+    }
+
     let employmentStatus: EmploymentStatus | undefined;
     if (query?.employmentStatus !== undefined && query.employmentStatus !== '') {
       if (
@@ -276,7 +483,7 @@ export class EmployeesService {
     }
 
     const where: Prisma.EmployeeWhereInput = {
-      ...(departmentId ? { departmentId } : {}),
+      ...(departmentFilter ? { departmentId: departmentFilter } : {}),
       ...(designationId ? { designationId } : {}),
       ...(employmentStatus ? { employmentStatus } : {}),
       ...(search
@@ -314,7 +521,7 @@ export class EmployeesService {
     };
   }
 
-  async findOne(id: string) {
+  async findOne(id: string, actor?: AuthenticatedUser) {
     const employee = await this.prisma.employee.findUnique({
       where: { id },
       select: EMPLOYEE_PUBLIC_SELECT,
@@ -322,6 +529,22 @@ export class EmployeesService {
 
     if (!employee) {
       throw new NotFoundException('Employee not found');
+    }
+
+    if (actor?.category === UserCategory.SUPERVISOR) {
+      const scopeIds = actor.departmentScopeIds ?? [];
+      if (!employee.departmentId || !scopeIds.includes(employee.departmentId)) {
+        throw new ForbiddenException(
+          'Access denied outside assigned department scope',
+        );
+      }
+
+      const {
+        baseSalary: _omittedSalary,
+        guardians: _omittedGuardians,
+        ...safeEmployee
+      } = employee;
+      return safeEmployee;
     }
 
     return employee;
@@ -633,6 +856,413 @@ export class EmployeesService {
         data: employeeData,
         select: EMPLOYEE_PUBLIC_SELECT,
       });
+    });
+  }
+
+  private assertNotSupervisorForGuardian(actor?: AuthenticatedUser) {
+    if (actor?.category === UserCategory.SUPERVISOR) {
+      throw new ForbiddenException(
+        'Supervisors are not authorized to access or manage guardian information',
+      );
+    }
+  }
+
+  private validateGuardianPriority(priority: unknown): 1 | 2 {
+    if (priority !== 1 && priority !== 2) {
+      throw new BadRequestException('Guardian priority must be 1 or 2');
+    }
+    return priority;
+  }
+
+  async getGuardians(employeeId: string, actor?: AuthenticatedUser) {
+    this.assertNotSupervisorForGuardian(actor);
+
+    const employee = await this.prisma.employee.findUnique({
+      where: { id: employeeId },
+      select: { id: true, userId: true },
+    });
+
+    if (!employee) {
+      throw new NotFoundException('Employee not found');
+    }
+
+    if (
+      actor?.category === UserCategory.EMPLOYEE &&
+      employee.userId !== actor.id
+    ) {
+      throw new ForbiddenException(
+        'Employees can only view their own guardian records',
+      );
+    }
+
+    return this.prisma.employeeGuardian.findMany({
+      where: { employeeId },
+      orderBy: { priority: 'asc' },
+      select: {
+        id: true,
+        employeeId: true,
+        priority: true,
+        fullName: true,
+        relationship: true,
+        phone: true,
+        address: true,
+        createdAt: true,
+        updatedAt: true,
+      },
+    });
+  }
+
+  async getMyGuardians(userId: string) {
+    const employee = await this.prisma.employee.findUnique({
+      where: { userId },
+      select: { id: true },
+    });
+
+    if (!employee) {
+      throw new NotFoundException('Employee profile not found');
+    }
+
+    return this.prisma.employeeGuardian.findMany({
+      where: { employeeId: employee.id },
+      orderBy: { priority: 'asc' },
+      select: {
+        id: true,
+        employeeId: true,
+        priority: true,
+        fullName: true,
+        relationship: true,
+        phone: true,
+        address: true,
+        createdAt: true,
+        updatedAt: true,
+      },
+    });
+  }
+
+  async addGuardian(
+    employeeId: string,
+    dto: CreateGuardianDto,
+    actor?: AuthenticatedUser,
+  ) {
+    this.assertNotSupervisorForGuardian(actor);
+
+    if (actor?.category === UserCategory.EMPLOYEE) {
+      throw new ForbiddenException(
+        'Employees are not authorized to modify guardian records',
+      );
+    }
+
+    const priority = this.validateGuardianPriority(dto?.priority);
+    const fullName = dto?.fullName?.trim();
+    const relationship = dto?.relationship?.trim();
+    const phone = dto?.phone?.trim();
+    const address =
+      dto?.address === undefined || dto?.address === null
+        ? null
+        : dto.address.trim() || null;
+
+    if (!fullName || !relationship || !phone) {
+      throw new BadRequestException(
+        'Guardian fullName, relationship, and phone are required',
+      );
+    }
+
+    const employee = await this.prisma.employee.findUnique({
+      where: { id: employeeId },
+      select: { id: true },
+    });
+    if (!employee) {
+      throw new NotFoundException('Employee not found');
+    }
+
+    const existing = await this.prisma.employeeGuardian.findMany({
+      where: { employeeId },
+      select: { id: true, priority: true },
+    });
+
+    if (existing.length >= 2) {
+      throw new ConflictException(
+        'Employee already has the maximum of 2 guardians',
+      );
+    }
+
+    if (existing.some((g) => g.priority === priority)) {
+      throw new ConflictException(
+        `Guardian ${priority} already exists for this employee`,
+      );
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const created = await tx.employeeGuardian.create({
+        data: {
+          employeeId,
+          priority,
+          fullName,
+          relationship,
+          phone,
+          address,
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          userId: actor?.id ?? null,
+          action: 'GUARDIAN_CREATE',
+          resource: 'employee_guardian',
+          targetId: created.id,
+          metadata: {
+            employeeId,
+            priority,
+          },
+        },
+      });
+
+      return created;
+    });
+  }
+
+  async updateGuardian(
+    employeeId: string,
+    guardianId: string,
+    dto: UpdateGuardianDto,
+    actor?: AuthenticatedUser,
+  ) {
+    this.assertNotSupervisorForGuardian(actor);
+
+    if (actor?.category === UserCategory.EMPLOYEE) {
+      throw new ForbiddenException(
+        'Employees are not authorized to modify guardian records',
+      );
+    }
+
+    const hasAnyField =
+      dto &&
+      (dto.priority !== undefined ||
+        dto.fullName !== undefined ||
+        dto.relationship !== undefined ||
+        dto.phone !== undefined ||
+        dto.address !== undefined);
+
+    if (!hasAnyField) {
+      throw new BadRequestException('At least one updatable field is required');
+    }
+
+    const existing = await this.prisma.employeeGuardian.findUnique({
+      where: { id: guardianId },
+    });
+
+    if (!existing || existing.employeeId !== employeeId) {
+      throw new NotFoundException('Guardian not found for this employee');
+    }
+
+    const updateData: {
+      priority?: number;
+      fullName?: string;
+      relationship?: string;
+      phone?: string;
+      address?: string | null;
+    } = {};
+    const changedFields: string[] = [];
+
+    if (dto.priority !== undefined) {
+      const priority = this.validateGuardianPriority(dto.priority);
+      if (priority !== existing.priority) {
+        const conflict = await this.prisma.employeeGuardian.findFirst({
+          where: {
+            employeeId,
+            priority,
+            id: { not: guardianId },
+          },
+          select: { id: true },
+        });
+        if (conflict) {
+          throw new ConflictException(
+            `Guardian ${priority} already exists for this employee`,
+          );
+        }
+        updateData.priority = priority;
+        changedFields.push('priority');
+      }
+    }
+
+    if (dto.fullName !== undefined) {
+      const fullName = dto.fullName.trim();
+      if (!fullName) {
+        throw new BadRequestException('Guardian fullName cannot be empty');
+      }
+      updateData.fullName = fullName;
+      changedFields.push('fullName');
+    }
+
+    if (dto.relationship !== undefined) {
+      const relationship = dto.relationship.trim();
+      if (!relationship) {
+        throw new BadRequestException('Guardian relationship cannot be empty');
+      }
+      updateData.relationship = relationship;
+      changedFields.push('relationship');
+    }
+
+    if (dto.phone !== undefined) {
+      const phone = dto.phone.trim();
+      if (!phone) {
+        throw new BadRequestException('Guardian phone cannot be empty');
+      }
+      updateData.phone = phone;
+      changedFields.push('phone');
+    }
+
+    if (dto.address !== undefined) {
+      updateData.address =
+        dto.address === null ? null : dto.address.trim() || null;
+      changedFields.push('address');
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const updated = await tx.employeeGuardian.update({
+        where: { id: guardianId },
+        data: updateData,
+      });
+
+      await tx.auditLog.create({
+        data: {
+          userId: actor?.id ?? null,
+          action: 'GUARDIAN_UPDATE',
+          resource: 'employee_guardian',
+          targetId: guardianId,
+          metadata: {
+            employeeId,
+            priority: updated.priority,
+            changedFields,
+          },
+        },
+      });
+
+      return updated;
+    });
+  }
+
+  async deleteGuardian(
+    employeeId: string,
+    guardianId: string,
+    actor?: AuthenticatedUser,
+  ) {
+    this.assertNotSupervisorForGuardian(actor);
+
+    if (actor?.category === UserCategory.EMPLOYEE) {
+      throw new ForbiddenException(
+        'Employees are not authorized to delete guardian records',
+      );
+    }
+
+    const existing = await this.prisma.employeeGuardian.findUnique({
+      where: { id: guardianId },
+    });
+
+    if (!existing || existing.employeeId !== employeeId) {
+      throw new NotFoundException('Guardian not found for this employee');
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.employeeGuardian.delete({
+        where: { id: guardianId },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          userId: actor?.id ?? null,
+          action: 'GUARDIAN_DELETE',
+          resource: 'employee_guardian',
+          targetId: guardianId,
+          metadata: {
+            employeeId,
+            priority: existing.priority,
+          },
+        },
+      });
+    });
+
+    return { deleted: true, id: guardianId };
+  }
+
+  async getActivityHistory(employeeId: string, actor?: AuthenticatedUser) {
+    if (actor?.category === UserCategory.SUPERVISOR) {
+      throw new ForbiddenException(
+        'Supervisors are not authorized to view employee activity history',
+      );
+    }
+
+    const employee = await this.prisma.employee.findUnique({
+      where: { id: employeeId },
+      select: { id: true, userId: true },
+    });
+    if (!employee) {
+      throw new NotFoundException('Employee not found');
+    }
+
+    if (
+      actor?.category === UserCategory.EMPLOYEE &&
+      employee.userId !== actor.id
+    ) {
+      throw new ForbiddenException(
+        'Employees can only view their own activity history',
+      );
+    }
+
+    const logs = await this.prisma.auditLog.findMany({
+      where: {
+        OR: [
+          { targetId: employeeId },
+          { metadata: { path: ['employeeId'], equals: employeeId } },
+        ],
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 50,
+      select: {
+        id: true,
+        action: true,
+        resource: true,
+        createdAt: true,
+        metadata: true,
+        user: {
+          select: {
+            username: true,
+          },
+        },
+      },
+    });
+
+    const safeKeys = [
+      'changedFields',
+      'category',
+      'previousStatus',
+      'newStatus',
+      'priority',
+      'reason',
+      'employeeCode',
+    ];
+
+    return logs.map((log) => {
+      const rawMeta =
+        log.metadata && typeof log.metadata === 'object'
+          ? (log.metadata as Record<string, unknown>)
+          : null;
+      const safeMeta: Record<string, unknown> = {};
+      if (rawMeta) {
+        for (const key of safeKeys) {
+          if (rawMeta[key] !== undefined) {
+            safeMeta[key] = rawMeta[key];
+          }
+        }
+      }
+      return {
+        id: log.id,
+        action: log.action,
+        resource: log.resource,
+        createdAt: log.createdAt,
+        actorUsername: log.user?.username ?? 'system',
+        details: safeMeta,
+      };
     });
   }
 }

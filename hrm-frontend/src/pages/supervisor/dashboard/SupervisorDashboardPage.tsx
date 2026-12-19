@@ -8,6 +8,7 @@ import {
 import { type DepartmentRecord, fetchDepartmentsList } from '../../../api/departments';
 import { fetchEmployees } from '../../../api/employees';
 import { useAuth } from '../../../context/AuthContext';
+import { SelfAttendanceCard } from '../../../components/SelfAttendanceCard';
 
 export function SupervisorDashboardPage() {
   const { user } = useAuth();
@@ -103,6 +104,8 @@ export function SupervisorDashboardPage() {
           </div>
         </div>
       </div>
+
+      <SelfAttendanceCard />
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="rounded-lg border border-zinc-200 bg-white p-5">

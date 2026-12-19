@@ -161,3 +161,13 @@ export async function importAttendanceCsv(csv: string) {
   );
   return res.data;
 }
+
+export async function selfCheckIn() {
+  const res = await apiClient.post('/attendance/me/check-in');
+  return res.data;
+}
+
+export async function selfCheckOut() {
+  const res = await apiClient.post('/attendance/me/check-out');
+  return res.data;
+}
