@@ -53,7 +53,7 @@ export function SupervisorDashboardPage() {
         setError(msg);
       })
       .finally(() => setLoading(false));
-  }, [user?.departmentScopeIds]);
+  }, [user?.id]);
 
   if (loading) {
     return (

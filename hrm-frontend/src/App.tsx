@@ -25,6 +25,7 @@ import { SupervisorAllocationPage } from './pages/supervisor/requests/Supervisor
 import { SupervisorAttendancePage } from './pages/supervisor/attendance/SupervisorAttendancePage';
 import { SupervisorDashboardPage } from './pages/supervisor/dashboard/SupervisorDashboardPage';
 import { SupervisorIssuesPage } from './pages/supervisor/requests/SupervisorIssuesPage';
+import { SupervisorLeavePage } from './pages/supervisor/leave/SupervisorLeavePage';
 import { SupervisorMachinesPage } from './pages/supervisor/requests/SupervisorMachinesPage';
 import { SupervisorProductionPage } from './pages/supervisor/requests/SupervisorProductionPage';
 import { SupervisorTeamPage } from './pages/supervisor/team/SupervisorTeamPage';
@@ -70,6 +71,7 @@ export function App() {
             <Route path="team" element={<SupervisorTeamPage />} />
             <Route path="team/:id" element={<EmployeeProfilePage />} />
             <Route path="attendance" element={<SupervisorAttendancePage />} />
+            <Route path="leave" element={<SupervisorLeavePage />} />
             <Route
               path="shifts"
               element={<ModulePlaceholderPage title="Shift Management" owner="Developer 2" />}

@@ -3,6 +3,7 @@ import {
   Activity,
   AlertTriangle,
   CalendarCheck,
+  CalendarOff,
   Clock,
   Cpu,
   LayoutDashboard,
@@ -21,6 +22,7 @@ const SUPERVISOR_NAV = [
   { label: 'Dashboard', path: '/supervisor/dashboard', icon: LayoutDashboard },
   { label: 'My Team', path: '/supervisor/team', icon: Users },
   { label: 'Attendance', path: '/supervisor/attendance', icon: CalendarCheck },
+  { label: 'Leave', path: '/supervisor/leave', icon: CalendarOff },
   { label: 'Shift Management', path: '/supervisor/shifts', icon: Clock },
   { label: 'Overtime', path: '/supervisor/overtime', icon: Timer },
   { label: 'Work Allocation', path: '/supervisor/allocation', icon: Layers },
@@ -48,7 +50,7 @@ export function SupervisorLayout() {
     return <Navigate to="/login" replace />;
   }
 
-  if (user.category !== 'PRODUCTION_MANAGER') {
+  if (user.category !== 'SUPERVISOR') {
     return <Navigate to="/" replace />;
   }
 
