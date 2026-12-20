@@ -1,7 +1,9 @@
 import { useState } from 'react';
-import { Bell, ChevronDown, LogIn, LogOut, Menu, User } from 'lucide-react';
+import { ChevronDown, LogIn, LogOut, Menu, User } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
+import { LanguageSelector } from '../common/LanguageSelector';
+import { NotificationBell } from '../notifications/NotificationBell';
 import { NAV_ITEMS } from './Sidebar';
 
 interface TopbarProps {
@@ -48,15 +50,8 @@ export function Topbar({ onMenuClick }: TopbarProps) {
 
       {/* Right: Notifications & Profile Menu */}
       <div className="flex items-center gap-3">
-        <button
-          type="button"
-          className="relative rounded-md p-2 text-zinc-600 hover:bg-zinc-100"
-          aria-label="Notifications"
-          title="Notifications (DEMO)"
-        >
-          <Bell className="h-5 w-5" />
-          <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-yellow-400 ring-2 ring-white" />
-        </button>
+        <LanguageSelector />
+        <NotificationBell />
 
         <div className="relative">
           <button

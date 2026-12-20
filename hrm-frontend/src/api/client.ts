@@ -19,3 +19,22 @@ apiClient.interceptors.request.use((config) => {
   }
   return config;
 });
+
+export function extractApiErrorMessage(
+  err: unknown,
+  fallback = 'Request failed',
+): string {
+  const data = (
+    err as { response?: { data?: { message?: string | string[] } } }
+  )?.response?.data;
+  if (Array.isArray(data?.message)) {
+    return data.message.join(', ');
+  }
+  if (typeof data?.message === 'string' && data.message.trim()) {
+    return data.message;
+  }
+  if (err instanceof Error && err.message) {
+    return err.message;
+  }
+  return fallback;
+}

@@ -170,7 +170,7 @@ export function AttendancePage() {
       });
       setHistoryTarget({
         employeeId: rec.employeeId,
-        name: `${rec.employee.firstName} ${rec.employee.lastName} (${rec.employee.employeeCode})`,
+        name: `${rec.employee.firstName} ${rec.employee.lastName} - ${rec.employee.employeeCode}`,
         rows: res.data,
       });
     } catch (err) {

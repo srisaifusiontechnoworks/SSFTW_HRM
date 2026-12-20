@@ -1,10 +1,13 @@
 import { useState, type FormEvent } from 'react';
 import { BarChart3, Lock, User } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
+import { LanguageSelector } from '../../components/common/LanguageSelector';
 import { useAuth } from '../../context/AuthContext';
+import { useI18n } from '../../i18n/I18nContext';
 
 export function LoginPage() {
   const { login } = useAuth();
+  const { t } = useI18n();
   const navigate = useNavigate();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -31,16 +34,19 @@ export function LoginPage() {
   return (
     <div className="flex min-h-screen items-center justify-center bg-zinc-950 px-4">
       <div className="w-full max-w-md rounded-lg border border-zinc-800 bg-zinc-900 p-8 shadow-xl">
-        <div className="mb-6 flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-md bg-yellow-400 text-zinc-950">
-            <BarChart3 className="h-6 w-6" />
+        <div className="mb-6 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-md bg-yellow-400 text-zinc-950">
+              <BarChart3 className="h-6 w-6" />
+            </div>
+            <div>
+              <h1 className="text-lg font-bold text-white">{t('auth.loginTitle')}</h1>
+              <p className="text-xs text-zinc-400">
+                Hardware Manufacturing Workforce Portal
+              </p>
+            </div>
           </div>
-          <div>
-            <h1 className="text-lg font-bold text-white">SSFTW HRM</h1>
-            <p className="text-xs text-zinc-400">
-              Hardware Manufacturing Workforce Portal
-            </p>
-          </div>
+          <LanguageSelector />
         </div>
 
         {error && (

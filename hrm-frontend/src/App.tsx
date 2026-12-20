@@ -1,9 +1,10 @@
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Navigate, Outlet, Route, Routes } from 'react-router-dom';
 import { AppLayout } from './components/layout/AppLayout';
 import { EmployeeLayout } from './components/layout/EmployeeLayout';
 import { SupervisorLayout } from './components/layout/SupervisorLayout';
 import { NAV_ITEMS } from './components/layout/Sidebar';
 import { AuthProvider } from './context/AuthContext';
+import { I18nProvider } from './i18n/I18nContext';
 import { AttendancePage } from './pages/AttendancePage';
 import { CreateEmployeePage } from './pages/CreateEmployeePage';
 import { DashboardPage } from './pages/DashboardPage';
@@ -12,9 +13,12 @@ import { DesignationsPage } from './pages/DesignationsPage';
 import { EmployeeAttendancePage } from './pages/employee/attendance/EmployeeAttendancePage';
 import { EmployeeDashboardPage } from './pages/employee/dashboard/EmployeeDashboardPage';
 import { EmployeeDocumentsPage } from './pages/employee/documents/EmployeeDocumentsPage';
+import { EmployeeLeavePage } from './pages/employee/leave/EmployeeLeavePage';
 import { EmployeeProfilePage } from './pages/EmployeeProfilePage';
 import { EmployeeSettingsPage } from './pages/employee/settings/EmployeeSettingsPage';
 import { EmployeesPage } from './pages/EmployeesPage';
+import { RoleRoute } from './components/auth/RoleRoute';
+import { LeaveRoleDispatcher } from './pages/leave/LeaveRoleDispatcher';
 import { LoginPage } from './pages/auth/LoginPage';
 import { ModulePlaceholderPage } from './pages/ModulePlaceholderPage';
 import { SupervisorAllocationPage } from './pages/supervisor/requests/SupervisorAllocationPage';
@@ -27,8 +31,9 @@ import { SupervisorTeamPage } from './pages/supervisor/team/SupervisorTeamPage';
 
 export function App() {
   return (
-    <AuthProvider>
-      <BrowserRouter>
+    <I18nProvider>
+      <AuthProvider>
+        <BrowserRouter>
         <Routes>
           <Route path="/login" element={<LoginPage />} />
           <Route path="/employee" element={<EmployeeLayout />}>
@@ -38,7 +43,11 @@ export function App() {
             <Route path="attendance" element={<EmployeeAttendancePage />} />
             <Route
               path="leave"
-              element={<ModulePlaceholderPage title="My Leave" owner="Developer 2" />}
+              element={
+                <RoleRoute allowedCategories={['EMPLOYEE']}>
+                  <EmployeeLeavePage />
+                </RoleRoute>
+              }
             />
             <Route
               path="shifts"
@@ -77,19 +86,43 @@ export function App() {
           </Route>
           <Route element={<AppLayout />}>
             <Route path="/" element={<DashboardPage />} />
-            <Route path="/employees" element={<EmployeesPage />} />
-            <Route path="/employees/new" element={<CreateEmployeePage />} />
-            <Route path="/employees/:id" element={<EmployeeProfilePage />} />
-            <Route path="/departments" element={<DepartmentsPage />} />
-            <Route path="/designations" element={<DesignationsPage />} />
-            <Route path="/attendance" element={<AttendancePage />} />
+            <Route
+              element={
+                <RoleRoute allowedCategories={['HR', 'CEO']}>
+                  <Outlet />
+                </RoleRoute>
+              }
+            >
+              <Route path="/employees" element={<EmployeesPage />} />
+              <Route path="/employees/new" element={<CreateEmployeePage />} />
+              <Route path="/employees/:id" element={<EmployeeProfilePage />} />
+              <Route path="/departments" element={<DepartmentsPage />} />
+              <Route path="/designations" element={<DesignationsPage />} />
+              <Route path="/attendance" element={<AttendancePage />} />
+            </Route>
+            <Route
+              path="/leave"
+              element={
+                <RoleRoute
+                  allowedCategories={[
+                    'EMPLOYEE',
+                    'PRODUCTION_MANAGER',
+                    'HR',
+                    'CEO',
+                  ]}
+                >
+                  <LeaveRoleDispatcher />
+                </RoleRoute>
+              }
+            />
             {NAV_ITEMS.filter(
               (item) =>
                 item.path !== '/' &&
                 item.path !== '/employees' &&
                 item.path !== '/departments' &&
                 item.path !== '/designations' &&
-                item.path !== '/attendance',
+                item.path !== '/attendance' &&
+                item.path !== '/leave',
             ).map((item) => (
               <Route
                 key={item.path}
@@ -107,6 +140,7 @@ export function App() {
         </Routes>
       </BrowserRouter>
     </AuthProvider>
+    </I18nProvider>
   );
 }
 

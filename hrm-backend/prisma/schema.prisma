@@ -48,6 +48,94 @@ enum LeaveStatus {
   CANCELLED
 }
 
+enum SupervisorReviewStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  EXCEPTION_REQUIRED
+}
+
+enum HrExceptionStatus {
+  NONE
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum FinalApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum CancellationStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum HalfDaySession {
+  FIRST_HALF
+  SECOND_HALF
+}
+
+enum CalendarDayType {
+  WORKING
+  WEEKLY_OFF
+  PUBLIC_HOLIDAY
+  GOVERNMENT_HOLIDAY
+}
+
+enum LeaveDeductionType {
+  NONE
+  CL
+  LOP
+  BRIDGED_LOP
+}
+
+enum LeaveLedgerType {
+  MONTHLY_CREDIT
+  CL_CONSUMPTION
+  CL_RESTORATION
+  HR_ADJUSTMENT
+  MONTHLY_EXPIRY
+  REGULARIZATION
+  CANCELLATION_REVERSAL
+}
+
+enum CancellationRestorationDecision {
+  RESTORE_ORIGINAL_PERIOD
+  APPROVE_WITHOUT_RESTORATION
+}
+
+enum AbsenceDecision {
+  REGULARIZE_CL
+  MARK_LOP
+}
+
+enum CalendarScope {
+  COMPANY
+  DEPARTMENT
+  EMPLOYEE
+}
+
+enum HolidayType {
+  PUBLIC
+  GOVERNMENT
+}
+
+enum OutboxStatus {
+  PENDING
+  SENT
+  FAILED
+}
+
+enum PushDeliveryStatus {
+  SENT
+  FAILED
+  EXPIRED
+}
+
 enum PayrollStatus {
   DRAFT
   PROCESSING
@@ -132,14 +220,28 @@ model User {
   departmentScopes UserDepartmentScope[]
 
   // Audit & operational relations
-  assignedRoles       UserRole[]         @relation("UserRoleAssigner")
-  assignedPermissions UserPermission[]   @relation("UserPermissionAssigner")
-  approvedLeaves      LeaveRequest[]     @relation("LeaveApprover")
-  processedPayrolls   PayrollRun[]       @relation("PayrollProcessor")
-  approvedPayrolls    PayrollRun[]       @relation("PayrollApprover")
-  updatedSettings     SystemSetting[]    @relation("SystemSettingUpdater")
-  verifiedIdentities  EmployeeIdentity[] @relation("IdentityVerifier")
-  uploadedDocuments   EmployeeDocument[] @relation("DocumentUploader")
+  assignedRoles               UserRole[]                     @relation("UserRoleAssigner")
+  assignedPermissions         UserPermission[]               @relation("UserPermissionAssigner")
+  approvedLeaves              LeaveRequest[]                 @relation("LeaveApprover")
+  supervisedLeaves            LeaveRequest[]                 @relation("LeaveSupervisor")
+  ceoOverriddenLeaves         LeaveRequest[]                 @relation("LeaveCeoOverride")
+  exceptionReviewedLeaves     LeaveRequest[]                 @relation("LeaveExceptionReviewer")
+  finalApprovedLeaves         LeaveRequest[]                 @relation("LeaveFinalApprover")
+  supervisorAssignments       EmployeeSupervisorAssignment[] @relation("AssignedSupervisor")
+  supervisorAssignmentsMade   EmployeeSupervisorAssignment[] @relation("SupervisorAssigner")
+  shiftAssignmentsMade        EmployeeShiftAssignment[]      @relation("ShiftAssigner")
+  probationEligibilityChanges ProbationEligibilityHistory[]  @relation("ProbationEligibilityActor")
+  leaveLedgersCreated         LeaveLedger[]                  @relation("LeaveLedgerCreator")
+  leaveCancellationsReviewed  LeaveCancellation[]            @relation("LeaveCancellationReviewer")
+  uninformedAbsencesDecided   UninformedAbsence[]            @relation("UninformedAbsenceDecider")
+  notificationsReceived       NotificationOutbox[]           @relation("NotificationRecipient")
+  pushSubscriptions           PushSubscription[]
+  inAppNotifications          InAppNotification[]
+  processedPayrolls           PayrollRun[]                   @relation("PayrollProcessor")
+  approvedPayrolls            PayrollRun[]                   @relation("PayrollApprover")
+  updatedSettings             SystemSetting[]                @relation("SystemSettingUpdater")
+  verifiedIdentities          EmployeeIdentity[]             @relation("IdentityVerifier")
+  uploadedDocuments           EmployeeDocument[]             @relation("DocumentUploader")
   auditLogs           AuditLog[]
 
   @@index([category])
@@ -246,9 +348,11 @@ model Department {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
-  employees     Employee[]
-  designations  Designation[]
-  managerScopes UserDepartmentScope[]
+  employees        Employee[]
+  designations     Designation[]
+  managerScopes    UserDepartmentScope[]
+  weeklyOffRules   WeeklyOffRule[]
+  holidayCalendars HolidayCalendar[]
 }
 
 model Designation {
@@ -308,15 +412,24 @@ model Employee {
   userId String @unique
   user   User   @relation(fields: [userId], references: [id], onDelete: Restrict)
 
-  department        Department?        @relation(fields: [departmentId], references: [id], onDelete: SetNull)
-  designationRef    Designation?       @relation(fields: [designationId], references: [id], onDelete: SetNull)
-  attendances       Attendance[]
-  attendancePunches AttendancePunch[]
-  leaveRequests     LeaveRequest[]
-  payslips          Payslip[]
-  guardians         EmployeeGuardian[]
-  identity          EmployeeIdentity?
-  documents         EmployeeDocument[]
+  department                  Department?                    @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  designationRef              Designation?                   @relation(fields: [designationId], references: [id], onDelete: SetNull)
+  attendances                 Attendance[]
+  attendancePunches           AttendancePunch[]
+  leaveRequests               LeaveRequest[]
+  supervisorAssignments       EmployeeSupervisorAssignment[]
+  shiftAssignments            EmployeeShiftAssignment[]
+  probationEligibilityHistory ProbationEligibilityHistory[]
+  leaveBalances               LeaveBalance[]
+  leaveLedgers                LeaveLedger[]
+  leaveCancellations          LeaveCancellation[]
+  uninformedAbsences          UninformedAbsence[]
+  weeklyOffOverrides          WeeklyOffRule[]
+  holidayOverrides            HolidayCalendar[]
+  payslips                    Payslip[]
+  guardians                   EmployeeGuardian[]
+  identity                    EmployeeIdentity?
+  documents                   EmployeeDocument[]
 
   @@index([departmentId])
   @@index([designationId])
@@ -417,24 +530,377 @@ model AttendancePunch {
 }
 
 model LeaveRequest {
-  id         String      @id @default(cuid())
-  employeeId String
-  leaveType  String // e.g., "ANNUAL", "SICK", "CASUAL"
-  startDate  DateTime    @db.Date
-  endDate    DateTime    @db.Date
-  reason     String?
-  status     LeaveStatus @default(PENDING)
-  approverId String?
-  reviewedAt DateTime?
-  createdAt  DateTime    @default(now())
-  updatedAt  DateTime    @updatedAt
+  id                    String                 @id @default(cuid())
+  employeeId            String
+  leaveType             String // e.g., "ANNUAL", "SICK", "CASUAL"
+  startDate             DateTime               @db.Date
+  endDate               DateTime               @db.Date
+  workflowVersion       Int                    @default(2)
+  durationDays          Decimal?               @db.Decimal(5, 2)
+  isHalfDay             Boolean                @default(false)
+  halfDaySession        HalfDaySession?
+  clDays                Decimal                @default(0) @db.Decimal(5, 2)
+  lopDays               Decimal                @default(0) @db.Decimal(5, 2)
+  bridgedDays           Decimal                @default(0) @db.Decimal(5, 2)
+  reason                String?
+  status                LeaveStatus            @default(PENDING)
+  approverId            String?
+  reviewedAt            DateTime?
+  supervisorId          String?
+  supervisorStatus       SupervisorReviewStatus @default(PENDING)
+  supervisorReviewedById String?
+  supervisorReviewedAt   DateTime?
+  supervisorRemarks     String?
+  requiresHrException   Boolean                @default(false)
+  exceptionStatus       HrExceptionStatus      @default(NONE)
+  hrStatus              HrExceptionStatus      @default(NONE)
+  hrReviewedById        String?
+  hrReviewedAt          DateTime?
+  hrRemarks             String?
+  exceptionReason       String?
+  exceptionReviewedById String?
+  exceptionReviewedAt   DateTime?
+  exceptionRemarks      String?
+  finalApproverId       String?
+  finalStatus           FinalApprovalStatus    @default(PENDING)
+  finalReviewedAt       DateTime?
+  finalRemarks          String?
+  ceoOverrideStatus     FinalApprovalStatus?
+  ceoOverrideById       String?
+  ceoOverrideAt         DateTime?
+  ceoOverrideReason     String?
+  calculationSnapshot   Json?
+  createdAt             DateTime               @default(now())
+  updatedAt             DateTime               @updatedAt
 
-  employee Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
-  approver User?    @relation("LeaveApprover", fields: [approverId], references: [id], onDelete: SetNull)
+  employee          Employee                 @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  approver          User?                    @relation("LeaveApprover", fields: [approverId], references: [id], onDelete: SetNull)
+  supervisor        User?                    @relation("LeaveSupervisor", fields: [supervisorId], references: [id], onDelete: Restrict)
+  ceoOverrideBy     User?                    @relation("LeaveCeoOverride", fields: [ceoOverrideById], references: [id], onDelete: Restrict)
+  exceptionReviewer User?                    @relation("LeaveExceptionReviewer", fields: [exceptionReviewedById], references: [id], onDelete: Restrict)
+  finalApprover     User?                    @relation("LeaveFinalApprover", fields: [finalApproverId], references: [id], onDelete: Restrict)
+  allocations       LeaveRequestAllocation[]
+  days              LeaveRequestDay[]
+  cancellations     LeaveCancellation[]
 
   @@index([employeeId])
   @@index([status])
   @@index([approverId])
+  @@index([workflowVersion])
+  @@index([supervisorId])
+  @@index([finalApproverId])
+  @@index([startDate, endDate])
+}
+
+model LeaveRequestAllocation {
+  id             String   @id @default(cuid())
+  leaveRequestId String
+  year           Int
+  month          Int
+  clDays         Decimal  @default(0) @db.Decimal(5, 2)
+  lopDays        Decimal  @default(0) @db.Decimal(5, 2)
+  bridgedDays    Decimal  @default(0) @db.Decimal(5, 2)
+  createdAt      DateTime @default(now())
+
+  leaveRequest LeaveRequest @relation(fields: [leaveRequestId], references: [id], onDelete: Restrict)
+
+  @@unique([leaveRequestId, year, month])
+  @@index([year, month])
+}
+
+model LeaveRequestDay {
+  id             String             @id @default(cuid())
+  leaveRequestId String
+  date           DateTime           @db.Date
+  year           Int
+  month          Int
+  calendarType   CalendarDayType
+  deductionType  LeaveDeductionType
+  quantity       Decimal            @db.Decimal(5, 2)
+  isBridged      Boolean            @default(false)
+  createdAt      DateTime           @default(now())
+
+  leaveRequest LeaveRequest @relation(fields: [leaveRequestId], references: [id], onDelete: Restrict)
+
+  @@unique([leaveRequestId, date, deductionType])
+  @@index([date])
+  @@index([year, month])
+}
+
+model EmployeeSupervisorAssignment {
+  id               String    @id @default(cuid())
+  employeeId       String
+  supervisorUserId String
+  assignedById     String
+  reason           String?
+  isActive         Boolean   @default(true)
+  assignedAt       DateTime  @default(now())
+  endedAt          DateTime?
+
+  employee       Employee @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  supervisorUser User     @relation("AssignedSupervisor", fields: [supervisorUserId], references: [id], onDelete: Restrict)
+  assignedBy     User     @relation("SupervisorAssigner", fields: [assignedById], references: [id], onDelete: Restrict)
+
+  @@index([employeeId, isActive])
+  @@index([supervisorUserId])
+}
+
+model EmployeeShiftAssignment {
+  id            String    @id @default(cuid())
+  employeeId    String
+  shiftCode     String
+  effectiveFrom DateTime  @db.Date
+  effectiveTo   DateTime? @db.Date
+  assignedById  String
+  createdAt     DateTime  @default(now())
+
+  employee   Employee @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  assignedBy User     @relation("ShiftAssigner", fields: [assignedById], references: [id], onDelete: Restrict)
+
+  @@index([employeeId, effectiveFrom])
+}
+
+model ProbationEligibilityHistory {
+  id            String   @id @default(cuid())
+  employeeId    String
+  eligible      Boolean  @default(true)
+  effectiveFrom DateTime @db.Date
+  reason        String
+  changedById   String
+  changedAt     DateTime @default(now())
+
+  employee  Employee @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  changedBy User     @relation("ProbationEligibilityActor", fields: [changedById], references: [id], onDelete: Restrict)
+
+  @@index([employeeId, effectiveFrom])
+}
+
+model LeavePolicy {
+  id                   String    @id @default(cuid())
+  monthlyClEntitlement Decimal   @default(1) @db.Decimal(5, 2)
+  annualClEntitlement  Decimal   @default(12) @db.Decimal(5, 2)
+  noClSalaryDays       Decimal   @default(31) @db.Decimal(5, 2)
+  halfDayClSalaryDays  Decimal   @default(29.5) @db.Decimal(5, 2)
+  fullDayClSalaryDays  Decimal   @default(29) @db.Decimal(5, 2)
+  minAdvanceNoticeDays Int       @default(0)
+  effectiveFrom        DateTime  @db.Date
+  effectiveTo          DateTime? @db.Date
+  isActive             Boolean   @default(true)
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+
+  @@index([effectiveFrom, effectiveTo, isActive])
+}
+
+model LeaveBalance {
+  id         String   @id @default(cuid())
+  employeeId String
+  year       Int
+  month      Int
+  entitledCl Decimal  @default(0) @db.Decimal(5, 2)
+  consumedCl Decimal  @default(0) @db.Decimal(5, 2)
+  expiredCl  Decimal  @default(0) @db.Decimal(5, 2)
+  restoredCl Decimal  @default(0) @db.Decimal(5, 2)
+  adjustedCl Decimal  @default(0) @db.Decimal(5, 2)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  employee Employee @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+
+  @@unique([employeeId, year, month])
+  @@index([year, month])
+}
+
+model LeaveLedger {
+  id               String          @id @default(cuid())
+  employeeId       String
+  year             Int
+  month            Int
+  transactionType  LeaveLedgerType
+  quantity         Decimal         @db.Decimal(5, 2)
+  effectiveDate    DateTime        @db.Date
+  referenceType    String
+  referenceId      String
+  reversedLedgerId String?         @unique
+  idempotencyKey   String          @unique
+  remarks          String?
+  createdById      String?
+  createdAt        DateTime        @default(now())
+
+  employee       Employee     @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  createdBy      User?        @relation("LeaveLedgerCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  reversedLedger LeaveLedger? @relation("LedgerReversal", fields: [reversedLedgerId], references: [id], onDelete: Restrict)
+  reversalOf     LeaveLedger? @relation("LedgerReversal")
+
+  @@index([employeeId, year, month])
+  @@index([transactionType])
+  @@index([effectiveDate])
+}
+
+model LeaveCancellation {
+  id                    String                           @id @default(cuid())
+  leaveRequestId        String
+  requestedByEmployeeId String
+  reason                String
+  status                CancellationStatus               @default(PENDING)
+  isPostExpiry          Boolean                          @default(false)
+  restorationDecision   CancellationRestorationDecision?
+  reviewedById          String?
+  reviewedAt            DateTime?
+  remarks               String?
+  createdAt             DateTime                         @default(now())
+  updatedAt             DateTime                         @updatedAt
+
+  leaveRequest        LeaveRequest @relation(fields: [leaveRequestId], references: [id], onDelete: Restrict)
+  requestedByEmployee Employee     @relation(fields: [requestedByEmployeeId], references: [id], onDelete: Restrict)
+  reviewedBy          User?        @relation("LeaveCancellationReviewer", fields: [reviewedById], references: [id], onDelete: Restrict)
+
+  @@index([leaveRequestId, status])
+  @@index([requestedByEmployeeId])
+}
+
+model UninformedAbsence {
+  id                  String          @id @default(cuid())
+  employeeId          String
+  startDate           DateTime        @db.Date
+  endDate             DateTime        @db.Date
+  investigationReason String
+  decision            AbsenceDecision
+  clDays              Decimal         @default(0) @db.Decimal(5, 2)
+  lopDays             Decimal         @default(0) @db.Decimal(5, 2)
+  decidedById         String
+  decidedAt           DateTime        @default(now())
+  remarks             String?
+  createdAt           DateTime        @default(now())
+
+  employee  Employee               @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  decidedBy User                   @relation("UninformedAbsenceDecider", fields: [decidedById], references: [id], onDelete: Restrict)
+  days      UninformedAbsenceDay[]
+
+  @@index([employeeId, startDate, endDate])
+}
+
+model UninformedAbsenceDay {
+  id                  String            @id @default(cuid())
+  uninformedAbsenceId String
+  date                DateTime          @db.Date
+  lopDays             Decimal           @db.Decimal(4, 2)
+  createdAt           DateTime          @default(now())
+  uninformedAbsence   UninformedAbsence @relation(fields: [uninformedAbsenceId], references: [id], onDelete: Cascade)
+
+  @@unique([uninformedAbsenceId, date])
+  @@index([date])
+}
+
+model WeeklyOffRule {
+  id           String        @id @default(cuid())
+  scope        CalendarScope @default(COMPANY)
+  dayOfWeek    Int
+  shiftCode    String?
+  departmentId String?
+  employeeId   String?
+  isActive     Boolean       @default(true)
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+
+  department Department? @relation(fields: [departmentId], references: [id], onDelete: Restrict)
+  employee   Employee?   @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+
+  @@index([scope, isActive])
+  @@index([departmentId])
+  @@index([employeeId])
+}
+
+model HolidayCalendar {
+  id           String        @id @default(cuid())
+  scope        CalendarScope @default(COMPANY)
+  date         DateTime      @db.Date
+  name         String
+  holidayType  HolidayType
+  departmentId String?
+  employeeId   String?
+  isActive     Boolean       @default(true)
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+
+  department Department? @relation(fields: [departmentId], references: [id], onDelete: Restrict)
+  employee   Employee?   @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+
+  @@index([date, scope, isActive])
+  @@index([departmentId])
+  @@index([employeeId])
+}
+
+model NotificationOutbox {
+  id              String       @id @default(cuid())
+  eventType       String
+  recipientUserId String
+  payload         Json
+  status          OutboxStatus @default(PENDING)
+  attemptCount    Int          @default(0)
+  lastError       String?
+  nextAttemptAt   DateTime     @default(now())
+  idempotencyKey  String       @unique
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+  processedAt     DateTime?
+
+  recipientUser      User                  @relation("NotificationRecipient", fields: [recipientUserId], references: [id], onDelete: Restrict)
+  deliveryAttempts   PushDeliveryAttempt[]
+  inAppNotifications InAppNotification[]
+
+  @@index([status, nextAttemptAt])
+  @@index([recipientUserId])
+}
+
+model PushSubscription {
+  id        String   @id @default(cuid())
+  userId    String
+  endpoint  String   @unique
+  p256dh    String
+  auth      String
+  userAgent String?
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user             User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  deliveryAttempts PushDeliveryAttempt[]
+
+  @@index([userId, isActive])
+}
+
+model PushDeliveryAttempt {
+  id             String             @id @default(cuid())
+  outboxId       String
+  subscriptionId String
+  status         PushDeliveryStatus
+  error          String?
+  createdAt      DateTime           @default(now())
+
+  outbox       NotificationOutbox @relation(fields: [outboxId], references: [id], onDelete: Cascade)
+  subscription PushSubscription   @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+
+  @@unique([outboxId, subscriptionId])
+  @@index([subscriptionId])
+}
+
+model InAppNotification {
+  id        String   @id @default(cuid())
+  userId    String
+  outboxId  String
+  eventType String
+  title     String
+  body      String
+  targetUrl String
+  isRead    Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  user   User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  outbox NotificationOutbox @relation(fields: [outboxId], references: [id], onDelete: Cascade)
+
+  @@unique([outboxId, userId])
+  @@index([userId, isRead, createdAt])
 }
 
 model PayrollRun {

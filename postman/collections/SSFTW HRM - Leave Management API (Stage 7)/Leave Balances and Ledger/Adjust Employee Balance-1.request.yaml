@@ -1,0 +1,21 @@
+$kind: http-request
+name: Adjust Employee Balance
+url: "{{baseUrl}}/leaves/balances/adjustments"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: text
+  content: |-
+    {
+      "employeeId": "{{employeeId}}",
+      "year": 2026,
+      "month": 12,
+      "quantity": 0.5,
+      "remarks": "Manual adjustment"
+    }
+scripts:
+  - type: afterResponse
+    code: pm.test('Status is 201', () => pm.response.to.have.status(201));
+    language: text/javascript
+order: 2770

@@ -24,6 +24,7 @@ export function EmployeeDashboardPage() {
   const [attendance, setAttendance] = useState<AttendanceRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [today] = useState(() => new Date().toISOString().slice(0, 10));
 
   useEffect(() => {
     setLoading(true);
@@ -71,7 +72,6 @@ export function EmployeeDashboardPage() {
   const completionPct = Math.round(
     (filledCount / COMPLETION_FIELDS.length) * 100,
   );
-  const today = new Date().toISOString().slice(0, 10);
   const todayRecord = attendance.find((a) => a.date.slice(0, 10) === today);
 
   return (

@@ -39,3 +39,8 @@ When a task depends on how the app behaves in production - an error users hit, a
 
 - The Observe MCP server answers those questions directly: errors with their traces and logs, slow operations, jobs, and what a release changed (`find_regressions`, `diff_release`). It is included on the Pro plan and above. In Claude Code: `claude mcp add observe --transport http https://observe-api.nestjs.com/mcp`, and the client opens a browser to approve. Other clients: https://www.observe.nestjs.com/documentation/mcp
 - Without it, the user can open the request or error in the Observe dashboard and click **Copy agent prompt**, which hands over that page's trace, stack and logs as text.
+
+## ERP Roadmap & Phase Tracking
+
+- Follow the six-phase roadmap in `docs/PROJECT_PLAN.md` (1. Foundation, Authentication & Access Control → 2. HRM Core Operations → 3. Payroll & Employee Benefits → 4. CRM & Sales Management → 5. Inventory, Purchase & Production Operations → 6. Company Management, Reports & Integration).
+- Check `CURRENT_PHASE.md` for the active stage and `DECISIONS.md` for established business and UAT isolation rules before starting new work.

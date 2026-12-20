@@ -4,7 +4,7 @@ import {
   employeeDocumentsApi,
   type EmployeeDocumentRecord,
 } from '../../../api/employeeDocuments';
-import { DocumentPreviewModal } from '../../../components/DocumentPreviewModal';
+import { DocumentPreviewModal } from '../../../components/employees/DocumentPreviewModal';
 
 export function EmployeeDocumentsPage() {
   const [docs, setDocs] = useState<EmployeeDocumentRecord[]>([]);

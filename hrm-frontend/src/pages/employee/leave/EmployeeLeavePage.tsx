@@ -1,0 +1,342 @@
+import { useState, type FormEvent } from 'react';
+import { Calendar } from 'lucide-react';
+import type { HalfDaySession, LeaveRequestRecord } from '../../../api/leaves';
+import { LeaveStatsSection } from '../../../components/leaves/LeaveStatsSection';
+import { EnterpriseCard } from '../../../components/ui/Card';
+import { StatusBadge } from '../../../components/ui/StatusBadge';
+import { useLeaveMyData } from '../../../hooks/useLeaveMyData';
+import { useI18n } from '../../../i18n/I18nContext';
+
+export function EmployeeLeavePage() {
+  const { t } = useI18n();
+  const {
+    user,
+    authLoading,
+    balance,
+    selectedMonthLabel,
+    selectedMonthValue,
+    balanceLoading,
+    balanceError,
+    myRequests,
+    myHistory,
+    loading,
+    submitting,
+    message,
+    error,
+    handleMonthStep,
+    handleMonthInputChange,
+    applyLeave,
+    requestCancellation,
+  } = useLeaveMyData();
+
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
+  const [isHalfDay, setIsHalfDay] = useState(false);
+  const [halfDaySession, setHalfDaySession] =
+    useState<HalfDaySession>('FIRST_HALF');
+  const [reason, setReason] = useState('');
+
+  const [cancelModalReq, setCancelModalReq] =
+    useState<LeaveRequestRecord | null>(null);
+  const [cancelReason, setCancelReason] = useState('');
+
+  const handleApply = async (e: FormEvent) => {
+    e.preventDefault();
+    const ok = await applyLeave({
+      startDate,
+      endDate,
+      isHalfDay,
+      halfDaySession,
+      reason,
+    });
+    if (ok) {
+      setStartDate('');
+      setEndDate('');
+      setIsHalfDay(false);
+      setReason('');
+    }
+  };
+
+  const submitCancellation = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!cancelModalReq) return;
+    const ok = await requestCancellation(cancelModalReq.id, cancelReason);
+    if (ok) {
+      setCancelModalReq(null);
+      setCancelReason('');
+    }
+  };
+
+  if (authLoading || !user) {
+    return (
+      <div className="py-8 text-center text-sm text-[#64748B]">
+        {t('app.loading')}
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6 text-[#172B45]">
+      <div>
+        <h1 className="text-2xl font-bold text-[#142D4E]">{t('nav.leave')}</h1>
+        <p className="text-sm text-[#64748B]">
+          My Casual Leave (CL) Balance, Requests, and History
+        </p>
+      </div>
+
+      {message && (
+        <div className="rounded-xl border border-[#159B69]/30 bg-[#159B69]/10 p-4 text-sm font-medium text-[#159B69]">
+          {message}
+        </div>
+      )}
+      {error && (
+        <div className="rounded-xl border border-[#D84B50]/30 bg-[#D84B50]/10 p-4 text-sm font-medium text-[#D84B50]">
+          {error}
+        </div>
+      )}
+
+      <LeaveStatsSection
+        balance={balance}
+        selectedMonthLabel={selectedMonthLabel}
+        selectedMonthValue={selectedMonthValue}
+        balanceLoading={balanceLoading}
+        balanceError={balanceError}
+        onMonthStep={(delta) => void handleMonthStep(delta)}
+        onMonthInputChange={(value) => void handleMonthInputChange(value)}
+      />
+
+      <EnterpriseCard>
+        <form onSubmit={handleApply} className="space-y-4">
+          <h2 className="flex items-center gap-2 text-lg font-semibold text-[#142D4E]">
+            <Calendar className="h-5 w-5 text-[#356DF3]" />
+            {t('dashboard.applyLeave')}
+          </h2>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-sm font-medium text-[#172B45]">
+                Start Date
+              </label>
+              <input
+                type="date"
+                required
+                value={startDate}
+                onChange={(e) => setStartDate(e.target.value)}
+                className="min-h-[44px] w-full rounded-xl border border-[#E5EAF1] px-3 text-base focus:border-[#356DF3] focus:outline-none"
+              />
+            </div>
+            {!isHalfDay && (
+              <div>
+                <label className="mb-1 block text-sm font-medium text-[#172B45]">
+                  End Date
+                </label>
+                <input
+                  type="date"
+                  required
+                  value={endDate}
+                  min={startDate || undefined}
+                  onChange={(e) => setEndDate(e.target.value)}
+                  className="min-h-[44px] w-full rounded-xl border border-[#E5EAF1] px-3 text-base focus:border-[#356DF3] focus:outline-none"
+                />
+              </div>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-4">
+            <label className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 text-base text-[#172B45]">
+              <input
+                type="checkbox"
+                checked={isHalfDay}
+                onChange={(e) => setIsHalfDay(e.target.checked)}
+                className="h-5 w-5 accent-[#356DF3]"
+              />
+              Half-Day Leave (0.5 day)
+            </label>
+            {isHalfDay && (
+              <select
+                value={halfDaySession}
+                onChange={(e) =>
+                  setHalfDaySession(e.target.value as HalfDaySession)
+                }
+                className="min-h-[44px] rounded-xl border border-[#E5EAF1] px-3 text-base focus:border-[#356DF3] focus:outline-none"
+              >
+                <option value="FIRST_HALF">First Half (Morning)</option>
+                <option value="SECOND_HALF">Second Half (Afternoon)</option>
+              </select>
+            )}
+          </div>
+
+          <div>
+            <label className="mb-1 block text-sm font-medium text-[#172B45]">
+              Reason (Optional)
+            </label>
+            <input
+              type="text"
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              placeholder="Reason for leave"
+              className="min-h-[44px] w-full rounded-xl border border-[#E5EAF1] px-3 text-base focus:border-[#356DF3] focus:outline-none"
+            />
+          </div>
+
+          <button
+            type="submit"
+            disabled={submitting}
+            className="min-h-[44px] rounded-xl bg-[#356DF3] px-6 py-2.5 text-base font-semibold text-white hover:bg-[#2858D6] disabled:opacity-50"
+          >
+            {submitting ? t('app.loading') : t('app.submit')}
+          </button>
+        </form>
+      </EnterpriseCard>
+
+      <EnterpriseCard>
+        <h3 className="mb-4 text-lg font-semibold text-[#142D4E]">
+          {t('dashboard.myRequests')}
+        </h3>
+        {loading ? (
+          <p className="text-base text-[#64748B]">{t('app.loading')}</p>
+        ) : myRequests.length === 0 ? (
+          <p className="text-base text-[#64748B]">{t('app.noData')}</p>
+        ) : (
+          <div className="space-y-3">
+            {myRequests.map((r) => (
+              <div
+                key={r.id}
+                className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[#E5EAF1] p-4"
+              >
+                <div>
+                  <p className="text-base font-semibold text-[#172B45]">
+                    {r.startDate.slice(0, 10)} → {r.endDate.slice(0, 10)}
+                  </p>
+                  <p className="text-sm text-[#64748B]">
+                    {[
+                      Number(r.clDays) > 0
+                        ? `CL – ${Number(r.clDays)} ${Number(r.clDays) === 1 ? 'day' : 'days'}`
+                        : null,
+                      Number(r.lopDays) > 0
+                        ? `LOP – ${Number(r.lopDays)} ${Number(r.lopDays) === 1 ? 'day' : 'days'}`
+                        : null,
+                      Number(r.bridgedDays) > 0
+                        ? `${Number(r.bridgedDays)} bridged`
+                        : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' | ')}
+                    {r.isHalfDay ? ` · ${r.halfDaySession}` : ''}
+                  </p>
+                  {r.reason && (
+                    <p className="mt-1 text-sm text-[#64748B]">
+                      Reason: &quot;{r.reason}&quot;
+                    </p>
+                  )}
+                </div>
+                <div className="flex items-center gap-3">
+                  <StatusBadge status={r.status} />
+                  {(r.status === 'PENDING' || r.status === 'APPROVED') &&
+                    (r.cancellations?.some((c) => c.status === 'PENDING') ? (
+                      <span className="rounded-full bg-[#FEF3C7] px-3 py-1 text-xs font-semibold text-[#D97706]">
+                        Cancellation Requested
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCancelModalReq(r);
+                          setCancelReason('');
+                        }}
+                        className="min-h-[40px] rounded-xl border border-[#D84B50]/40 px-3 text-sm font-medium text-[#D84B50] hover:bg-[#D84B50]/10"
+                      >
+                        Request Cancellation
+                      </button>
+                    ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </EnterpriseCard>
+
+      <EnterpriseCard>
+        <h3 className="mb-4 text-lg font-semibold text-[#142D4E]">
+          My Leave History
+        </h3>
+        {loading ? (
+          <p className="text-base text-[#64748B]">{t('app.loading')}</p>
+        ) : myHistory.length === 0 ? (
+          <p className="text-base text-[#64748B]">{t('app.noData')}</p>
+        ) : (
+          <div className="space-y-2">
+            {myHistory.map((h) => (
+              <div
+                key={h.id}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#E5EAF1] px-4 py-3 text-sm"
+              >
+                <div>
+                  <span className="font-semibold text-[#172B45]">
+                    {h.transactionType}
+                  </span>
+                  <span className="ml-2 text-[#64748B]">
+                    {h.effectiveDate
+                      ? h.effectiveDate.slice(0, 10)
+                      : h.startDate
+                        ? h.endDate && h.endDate !== h.startDate
+                          ? `${h.startDate.slice(0, 10)} → ${h.endDate.slice(0, 10)}`
+                          : h.startDate.slice(0, 10)
+                        : (h.createdAt?.slice(0, 10) ?? '')}
+                  </span>
+                  {h.remarks && (
+                    <span className="ml-2 text-[#64748B]">· {h.remarks}</span>
+                  )}
+                </div>
+                <span className="font-semibold text-[#142D4E]">
+                  {Number(h.quantity) > 0
+                    ? `+${Number(h.quantity)}`
+                    : Number(h.quantity)}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+      </EnterpriseCard>
+
+      {cancelModalReq && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl">
+            <h3 className="text-lg font-semibold text-[#142D4E]">
+              Request Leave Cancellation
+            </h3>
+            <p className="mt-1 text-sm text-[#64748B]">
+              {cancelModalReq.startDate.slice(0, 10)} →{' '}
+              {cancelModalReq.endDate.slice(0, 10)}
+            </p>
+            <form onSubmit={submitCancellation} className="mt-4 space-y-4">
+              <textarea
+                required
+                rows={3}
+                value={cancelReason}
+                onChange={(e) => setCancelReason(e.target.value)}
+                placeholder="Reason for cancellation"
+                className="w-full rounded-xl border border-[#E5EAF1] p-3 text-sm focus:border-[#356DF3] focus:outline-none"
+              />
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setCancelModalReq(null)}
+                  className="min-h-[40px] rounded-xl border border-[#E5EAF1] px-4 text-sm font-medium text-[#172B45]"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={submitting || !cancelReason.trim()}
+                  className="min-h-[40px] rounded-xl bg-[#D84B50] px-4 text-sm font-semibold text-white disabled:opacity-50"
+                >
+                  Submit Cancellation
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
