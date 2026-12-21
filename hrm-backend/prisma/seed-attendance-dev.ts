@@ -139,6 +139,58 @@ async function main() {
   console.log(
     `DEV_ATTENDANCE_SEED_DONE employees=${employees.length} attendanceCreated=${attendanceCreated} punchesCreated=${punchesCreated}`,
   );
+
+  // Idempotent ATTENDANCE_CORRECTION AuditLog for Phase 2 verification
+  const targetAtt = await prisma.attendance.findFirst({
+    where: { notes: { contains: '[DEV_TEST_DATA]' } },
+    orderBy: { date: 'desc' },
+    select: { id: true, status: true, checkIn: true, checkOut: true, notes: true, employee: { select: { employeeCode: true } } },
+  });
+
+  if (targetAtt) {
+    const existingAudit = await prisma.auditLog.findFirst({
+      where: {
+        resource: 'attendance',
+        targetId: targetAtt.id,
+        action: 'ATTENDANCE_CORRECTION',
+      },
+      select: { id: true },
+    });
+
+    if (!existingAudit) {
+      const hrActor = await prisma.user.findFirst({
+        where: { username: 'hr' },
+        select: { id: true },
+      });
+      await prisma.auditLog.create({
+        data: {
+          userId: hrActor?.id ?? null,
+          action: 'ATTENDANCE_CORRECTION',
+          resource: 'attendance',
+          targetId: targetAtt.id,
+          metadata: {
+            before: {
+              status: 'ABSENT',
+              checkIn: null,
+              checkOut: null,
+              notes: '[DEV_TEST_DATA] Synthetic pre-correction state',
+            },
+            after: {
+              status: targetAtt.status,
+              checkIn: targetAtt.checkIn?.toISOString() ?? null,
+              checkOut: targetAtt.checkOut?.toISOString() ?? null,
+              notes: targetAtt.notes,
+            },
+          },
+        },
+      });
+      console.log(
+        `DEV_AUDIT_CREATED targetId=${targetAtt.id} employee=${targetAtt.employee.employeeCode}`,
+      );
+    } else {
+      console.log(`DEV_AUDIT_EXISTS targetId=${targetAtt.id}`);
+    }
+  }
   process.exit(0);
 }
 

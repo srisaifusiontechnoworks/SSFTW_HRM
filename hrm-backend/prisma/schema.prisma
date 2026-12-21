@@ -242,6 +242,8 @@ model User {
   updatedSettings             SystemSetting[]                @relation("SystemSettingUpdater")
   verifiedIdentities          EmployeeIdentity[]             @relation("IdentityVerifier")
   uploadedDocuments           EmployeeDocument[]             @relation("DocumentUploader")
+  hrReviewedAttendanceRequests  AttendanceRequest[]          @relation("AttendanceRequestHrReviewer")
+  ceoReviewedAttendanceRequests AttendanceRequest[]          @relation("AttendanceRequestCeoReviewer")
   auditLogs           AuditLog[]
 
   @@index([category])
@@ -430,6 +432,7 @@ model Employee {
   guardians                   EmployeeGuardian[]
   identity                    EmployeeIdentity?
   documents                   EmployeeDocument[]
+  attendanceRequests          AttendanceRequest[]
 
   @@index([departmentId])
   @@index([designationId])
@@ -505,6 +508,7 @@ model Attendance {
 
   employee Employee          @relation(fields: [employeeId], references: [id], onDelete: Cascade)
   punches  AttendancePunch[]
+  requests AttendanceRequest[]
 
   @@unique([employeeId, date])
   @@index([date])
@@ -521,8 +525,9 @@ model AttendancePunch {
   notes        String?
   createdAt    DateTime    @default(now())
 
-  attendance Attendance @relation(fields: [attendanceId], references: [id], onDelete: Cascade)
-  employee   Employee   @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  attendance Attendance          @relation(fields: [attendanceId], references: [id], onDelete: Cascade)
+  employee   Employee            @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  requests   AttendanceRequest[]
 
   @@unique([employeeId, punchTime, punchType])
   @@index([attendanceId])
@@ -1082,4 +1087,53 @@ model OperationalIssue {
   @@index([machineId])
   @@index([status])
   @@index([priority])
+}
+
+enum AttendanceRequestType {
+  MISSING_CHECK_IN
+  MISSING_CHECK_OUT
+  INCORRECT_PUNCH
+}
+
+enum AttendanceRequestStatus {
+  PENDING
+  HR_PROPOSED
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+model AttendanceRequest {
+  id                String                  @id @default(cuid())
+  employeeId        String
+  attendanceId      String?
+  punchId           String?
+  date              DateTime                @db.Date
+  requestType       AttendanceRequestType
+  status            AttendanceRequestStatus @default(PENDING)
+  requestedCheckIn  DateTime?
+  requestedCheckOut DateTime?
+  reason            String
+  proposedCheckIn   DateTime?
+  proposedCheckOut  DateTime?
+  proposedStatus    AttendanceStatus?
+  hrReason          String?
+  hrReviewedById    String?
+  hrReviewedAt      DateTime?
+  ceoDecisionReason String?
+  ceoReviewedById   String?
+  ceoReviewedAt     DateTime?
+  createdAt         DateTime                @default(now())
+  updatedAt         DateTime                @updatedAt
+
+  employee     Employee         @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  attendance   Attendance?      @relation(fields: [attendanceId], references: [id], onDelete: SetNull)
+  punch        AttendancePunch? @relation(fields: [punchId], references: [id], onDelete: Restrict)
+  hrReviewedBy User?            @relation("AttendanceRequestHrReviewer", fields: [hrReviewedById], references: [id], onDelete: SetNull)
+  ceoReviewedBy User?           @relation("AttendanceRequestCeoReviewer", fields: [ceoReviewedById], references: [id], onDelete: SetNull)
+
+  @@index([employeeId, date])
+  @@index([status])
+  @@index([attendanceId])
+  @@index([punchId])
 }

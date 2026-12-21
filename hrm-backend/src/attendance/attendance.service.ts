@@ -209,7 +209,26 @@ export class AttendanceService {
       );
     }
 
-    return attendance;
+    const adjustments = await this.prisma.auditLog.findMany({
+      where: {
+        resource: 'attendance',
+        targetId: id,
+        action: 'ATTENDANCE_CORRECTION',
+      },
+      orderBy: { createdAt: 'desc' },
+      select: {
+        id: true,
+        action: true,
+        createdAt: true,
+        metadata: true,
+        user: { select: { id: true, username: true } },
+      },
+    });
+
+    return {
+      ...attendance,
+      adjustments,
+    };
   }
 
   async findByEmployee(

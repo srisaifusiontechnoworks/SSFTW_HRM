@@ -113,8 +113,10 @@ export class AttendanceIngestionService {
         throw new ConflictException('Duplicate attendance punch');
       }
 
+      const allowRepeatedDev = process.env.NODE_ENV !== 'production';
+
       if (event.punchType === PunchType.CHECK_IN) {
-        if (attendance?.checkIn) {
+        if (attendance?.checkIn && (!allowRepeatedDev || !attendance.checkOut)) {
           throw new ConflictException(
             'Employee has already checked in for this date',
           );
@@ -132,11 +134,17 @@ export class AttendanceIngestionService {
         } else {
           attendance = await tx.attendance.update({
             where: { id: attendance.id },
-            data: { checkIn: event.punchTime },
+            data: {
+              checkOut: null,
+            },
           });
         }
       } else {
-        if (!attendance || !attendance.checkIn) {
+        if (
+          !attendance ||
+          !attendance.checkIn ||
+          (allowRepeatedDev && attendance.checkOut)
+        ) {
           throw new BadRequestException(
             'Cannot check out without a valid check-in for this date',
           );

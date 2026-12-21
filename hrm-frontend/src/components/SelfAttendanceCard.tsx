@@ -6,6 +6,7 @@ import {
   selfCheckOut,
 } from '../api/attendance';
 import { apiClient } from '../api/client';
+import { formatIstTime } from '../utils/time';
 
 export function SelfAttendanceCard() {
   const [todayRecord, setTodayRecord] = useState<AttendanceRecord | null>(null);
@@ -15,16 +16,20 @@ export function SelfAttendanceCard() {
   const [error, setError] = useState<string | null>(null);
 
   const loadToday = useCallback(() => {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Kolkata',
+    }).format(new Date());
     setLoading(true);
     setError(null);
     apiClient
       .get<{ data: AttendanceRecord[] }>('/attendance/me', {
-        params: { from: today, to: today, limit: 1 },
+        params: { from: today, to: today, limit: 10 },
       })
       .then((res) => {
         setNoEmployee(false);
-        setTodayRecord(res.data.data[0] ?? null);
+        const match =
+          res.data.data.find((r) => r.date.slice(0, 10) === today) ?? null;
+        setTodayRecord(match);
       })
       .catch((err: unknown) => {
         const status = (err as { response?: { status?: number } })?.response
@@ -83,21 +88,15 @@ export function SelfAttendanceCard() {
             <div className="mt-1 text-sm font-medium text-zinc-900">
               {todayRecord ? todayRecord.status : 'Not Punched Yet'}
               <span className="ml-3 text-xs font-normal text-zinc-500">
-                In:{' '}
-                {todayRecord?.checkIn
-                  ? todayRecord.checkIn.slice(11, 19)
-                  : '—'}{' '}
-                • Out:{' '}
-                {todayRecord?.checkOut
-                  ? todayRecord.checkOut.slice(11, 19)
-                  : '—'}
+                In: {formatIstTime(todayRecord?.checkIn)} • Out:{' '}
+                {formatIstTime(todayRecord?.checkOut)}
               </span>
             </div>
           )}
         </div>
 
         <div className="flex items-center gap-2">
-          {!hasCheckedIn && (
+          {(!hasCheckedIn || (!import.meta.env.PROD && hasCheckedOut)) && (
             <button
               type="button"
               disabled={loading || submitting}

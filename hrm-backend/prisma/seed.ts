@@ -284,6 +284,8 @@ const ROLES: RoleSeed[] = [
       'employee_document:manage',
       'leave:read',
       'leave:approve',
+      'attendance:read',
+      'department:read',
       'self_attendance:read',
       'self_attendance:punch',
     ],

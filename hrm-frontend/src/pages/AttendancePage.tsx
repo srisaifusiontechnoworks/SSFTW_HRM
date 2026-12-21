@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { AttendanceReportsPanel } from '../components/AttendanceReportsPanel';
+import { AttendanceRequestsPanel } from '../components/AttendanceRequestsPanel';
 import {
   AlertCircle,
+  Calendar,
   CalendarCheck,
   ChevronLeft,
   ChevronRight,
@@ -8,6 +12,8 @@ import {
   Edit3,
   Eye,
   History,
+  Search,
+  Table as TableIcon,
   Upload,
   UserCheck,
   Users,
@@ -32,6 +38,7 @@ import {
 import { type DepartmentRecord, fetchDepartmentsList } from '../api/departments';
 import { type EmployeeRecord, fetchEmployees } from '../api/employees';
 import { useAuth } from '../context/AuthContext';
+import { formatIstTime } from '../utils/time';
 
 function getErrorMsg(err: unknown, fallback: string): string {
   const status = (err as { response?: { status?: number } })?.response?.status;
@@ -48,7 +55,7 @@ function formatTime(iso: string | null): string {
   const d = new Date(iso);
   return Number.isNaN(d.getTime())
     ? '—'
-    : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    : formatIstTime(iso);
 }
 
 function StatusBadge({ status }: { status: AttendanceStatus }) {
@@ -75,6 +82,19 @@ export function AttendancePage() {
   const [dateFilter, setDateFilter] = useState(todayStr);
   const [departmentFilter, setDepartmentFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
+  const [searchFilter, setSearchFilter] = useState('');
+  const [searchParams] = useSearchParams();
+  const initialTab = searchParams.get('tab');
+  const initialRequestId = searchParams.get('requestId');
+  const [viewMode, setViewMode] = useState<
+    'table' | 'calendar' | 'requests' | 'reports'
+  >(initialTab === 'regularization' ? 'requests' : 'table');
+
+  useEffect(() => {
+    if (initialTab === 'regularization') {
+      setViewMode('requests');
+    }
+  }, [initialTab]);
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [totalRecords, setTotalRecords] = useState(0);
@@ -272,6 +292,62 @@ export function AttendancePage() {
               ),
             )}
           </select>
+          <div className="relative">
+            <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-zinc-400" />
+            <input
+              type="text"
+              value={searchFilter}
+              onChange={(e) => setSearchFilter(e.target.value)}
+              placeholder="Search ID or name..."
+              className="rounded-md border border-zinc-300 bg-white py-2 pl-8 pr-3 text-sm focus:border-zinc-900 focus:outline-none"
+            />
+          </div>
+          <div className="inline-flex rounded-md border border-zinc-300 bg-zinc-50 p-0.5">
+            <button
+              type="button"
+              onClick={() => setViewMode('table')}
+              className={`inline-flex items-center gap-1 rounded px-2.5 py-1.5 text-xs font-medium ${
+                viewMode === 'table'
+                  ? 'bg-white text-zinc-900 shadow-sm'
+                  : 'text-zinc-600'
+              }`}
+            >
+              <TableIcon className="h-3.5 w-3.5" /> Table
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('calendar')}
+              className={`inline-flex items-center gap-1 rounded px-2.5 py-1.5 text-xs font-medium ${
+                viewMode === 'calendar'
+                  ? 'bg-white text-zinc-900 shadow-sm'
+                  : 'text-zinc-600'
+              }`}
+            >
+              <Calendar className="h-3.5 w-3.5" /> Calendar
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('requests')}
+              className={`inline-flex items-center gap-1 rounded px-2.5 py-1.5 text-xs font-medium ${
+                viewMode === 'requests'
+                  ? 'bg-white text-zinc-900 shadow-sm'
+                  : 'text-zinc-600'
+              }`}
+            >
+              Regularization Requests
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('reports')}
+              className={`inline-flex items-center gap-1 rounded px-2.5 py-1.5 text-xs font-medium ${
+                viewMode === 'reports'
+                  ? 'bg-white text-zinc-900 shadow-sm'
+                  : 'text-zinc-600'
+              }`}
+            >
+              Reports
+            </button>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -301,8 +377,56 @@ export function AttendancePage() {
         </div>
       )}
 
+      {viewMode === 'requests' && (
+        <AttendanceRequestsPanel
+          initialRequestId={initialRequestId}
+          onApproved={() => void loadData()}
+        />
+      )}
+
+      {viewMode === 'reports' && <AttendanceReportsPanel />}
+
       {/* Daily Attendance Table */}
+      {(viewMode === 'table' || viewMode === 'calendar') && (
       <div className="overflow-hidden rounded-lg border border-zinc-200 bg-white">
+        {viewMode === 'calendar' ? (
+          <div className="grid grid-cols-2 gap-2 p-4 sm:grid-cols-4 md:grid-cols-7">
+            {records
+              .filter((r) => {
+                const q = searchFilter.trim().toLowerCase();
+                if (!q) return true;
+                return (
+                  r.employee?.employeeCode.toLowerCase().includes(q) ||
+                  `${r.employee?.firstName ?? ''} ${r.employee?.lastName ?? ''}`
+                    .toLowerCase()
+                    .includes(q)
+                );
+              })
+              .map((rec) => (
+                <button
+                  key={rec.id}
+                  type="button"
+                  onClick={() => handleOpenDetails(rec.id)}
+                  className="rounded-md border border-zinc-200 p-2.5 text-left hover:border-blue-400"
+                >
+                  <div className="font-mono text-xs font-semibold text-zinc-900">
+                    {rec.employee?.employeeCode ?? rec.date.slice(0, 10)}
+                  </div>
+                  <div className="truncate text-[11px] text-zinc-600">
+                    {rec.employee
+                      ? `${rec.employee.firstName} ${rec.employee.lastName}`
+                      : ''}
+                  </div>
+                  <div className="mt-1 text-[11px] font-medium text-blue-700">
+                    {rec.status}
+                  </div>
+                  <div className="mt-0.5 text-[10px] text-zinc-500">
+                    {formatIstTime(rec.checkIn)} - {formatIstTime(rec.checkOut)}
+                  </div>
+                </button>
+              ))}
+          </div>
+        ) : (
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
             <thead className="border-b border-zinc-200 bg-zinc-50 text-xs font-semibold uppercase tracking-wider text-zinc-500">
@@ -330,7 +454,18 @@ export function AttendancePage() {
                   </td>
                 </tr>
               ) : (
-                records.map((rec) => (
+                records
+                  .filter((r) => {
+                    const q = searchFilter.trim().toLowerCase();
+                    if (!q) return true;
+                    return (
+                      r.employee?.employeeCode.toLowerCase().includes(q) ||
+                      `${r.employee?.firstName ?? ''} ${r.employee?.lastName ?? ''}`
+                        .toLowerCase()
+                        .includes(q)
+                    );
+                  })
+                  .map((rec) => (
                   <tr key={rec.id} className="hover:bg-zinc-50">
                     <td className="px-4 py-3 font-mono text-xs font-semibold text-zinc-900">
                       {rec.employee.employeeCode}
@@ -384,6 +519,7 @@ export function AttendancePage() {
             </tbody>
           </table>
         </div>
+        )}
 
         <div className="flex items-center justify-between border-t border-zinc-200 px-4 py-3 text-xs text-zinc-600">
           <span>
@@ -410,6 +546,7 @@ export function AttendancePage() {
           </div>
         </div>
       </div>
+      )}
 
       {/* Modals & Drawers */}
       {punchModal && (
@@ -511,6 +648,42 @@ export function AttendancePage() {
                         <span className="font-mono text-xs text-zinc-700">
                           {formatTime(p.punchTime)}
                         </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+
+              <div>
+                <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-zinc-500">
+                  Adjustment History ({selectedDetails.adjustments?.length ?? 0})
+                </h3>
+                {!selectedDetails.adjustments ||
+                selectedDetails.adjustments.length === 0 ? (
+                  <p className="text-xs text-zinc-500">
+                    No adjustments recorded.
+                  </p>
+                ) : (
+                  <ul className="space-y-2">
+                    {selectedDetails.adjustments.map((adj) => (
+                      <li
+                        key={adj.id}
+                        className="rounded border border-zinc-200 px-3 py-2 text-xs"
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="font-semibold text-zinc-900">
+                            {adj.user?.username ?? 'system'}
+                          </span>
+                          <span className="font-mono text-zinc-400">
+                            {adj.createdAt.slice(0, 19).replace('T', ' ')}
+                          </span>
+                        </div>
+                        {adj.metadata && (
+                          <div className="mt-1 text-zinc-600">
+                            {adj.metadata.before?.status ?? '—'} →{' '}
+                            {adj.metadata.after?.status ?? '—'}
+                          </div>
+                        )}
                       </li>
                     ))}
                   </ul>

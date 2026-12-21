@@ -33,6 +33,7 @@ import { DocumentUploadModal } from '../components/employees/DocumentUploadModal
 import { GuardianFormModal } from '../components/employees/GuardianFormModal';
 import { IdentityFormModal } from '../components/employees/IdentityFormModal';
 import { useAuth } from '../context/AuthContext';
+import { formatIstTime } from '../utils/time';
 
 const PROFILE_TABS = [
   'Overview',
@@ -1056,10 +1057,10 @@ export function EmployeeProfilePage() {
                           {row.date.slice(0, 10)}
                         </td>
                         <td className="py-2 pr-4 text-zinc-600">
-                          {row.checkIn ? row.checkIn.slice(11, 19) : '—'}
+                          {formatIstTime(row.checkIn)}
                         </td>
                         <td className="py-2 pr-4 text-zinc-600">
-                          {row.checkOut ? row.checkOut.slice(11, 19) : '—'}
+                          {formatIstTime(row.checkOut)}
                         </td>
                         <td className="py-2 font-medium text-zinc-800">
                           {row.status}

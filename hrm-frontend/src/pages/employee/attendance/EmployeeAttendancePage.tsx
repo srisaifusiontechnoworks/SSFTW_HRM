@@ -3,10 +3,15 @@ import { Calendar, Eye, Table as TableIcon, X } from 'lucide-react';
 import { type AttendanceRecord } from '../../../api/attendance';
 import { apiClient } from '../../../api/client';
 import { SelfAttendanceCard } from '../../../components/SelfAttendanceCard';
+import { AttendanceReportsPanel } from '../../../components/AttendanceReportsPanel';
+import { EmployeeAttendanceRequestsSection } from '../../../components/EmployeeAttendanceRequestsSection';
+import { formatIstTime } from '../../../utils/time';
 
 export function EmployeeAttendancePage() {
   const [month, setMonth] = useState(() => new Date().toISOString().slice(0, 7));
-  const [viewMode, setViewMode] = useState<'table' | 'calendar'>('table');
+  const [viewMode, setViewMode] = useState<'table' | 'calendar' | 'reports'>(
+    'table',
+  );
   const [rows, setRows] = useState<AttendanceRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -92,11 +97,24 @@ export function EmployeeAttendancePage() {
               >
                 <Calendar className="h-3.5 w-3.5" /> Calendar
               </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('reports')}
+                className={`inline-flex items-center gap-1 rounded px-2.5 py-1 text-xs font-medium ${
+                  viewMode === 'reports'
+                    ? 'bg-white text-zinc-900 shadow-sm'
+                    : 'text-zinc-600'
+                }`}
+              >
+                Reports
+              </button>
             </div>
           </div>
         </div>
 
-        {loading ? (
+        {viewMode === 'reports' ? (
+          <AttendanceReportsPanel />
+        ) : loading ? (
           <div className="py-8 text-xs text-zinc-500">
             Loading attendance...
           </div>
@@ -210,13 +228,13 @@ export function EmployeeAttendancePage() {
                   <div>
                     <span className="text-zinc-500">Check In:</span>{' '}
                     <span className="font-medium">
-                      {detail.checkIn ? detail.checkIn.slice(11, 19) : '—'}
+                      {formatIstTime(detail.checkIn)}
                     </span>
                   </div>
                   <div>
                     <span className="text-zinc-500">Check Out:</span>{' '}
                     <span className="font-medium">
-                      {detail.checkOut ? detail.checkOut.slice(11, 19) : '—'}
+                      {formatIstTime(detail.checkOut)}
                     </span>
                   </div>
                 </div>
@@ -236,8 +254,40 @@ export function EmployeeAttendancePage() {
                           <span className="font-medium">{p.punchType}</span>
                           <span className="text-zinc-500">{p.source}</span>
                           <span className="font-mono">
-                            {p.punchTime.slice(11, 19)}
+                            {formatIstTime(p.punchTime)}
                           </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+                <div>
+                  <div className="mb-2 font-semibold text-zinc-700">
+                    Adjustment History ({detail.adjustments?.length ?? 0})
+                  </div>
+                  {!detail.adjustments || detail.adjustments.length === 0 ? (
+                    <div className="text-zinc-400">No adjustments recorded.</div>
+                  ) : (
+                    <div className="space-y-1.5">
+                      {detail.adjustments.map((adj) => (
+                        <div
+                          key={adj.id}
+                          className="rounded border border-zinc-200 px-3 py-2"
+                        >
+                          <div className="flex items-center justify-between">
+                            <span className="font-medium text-zinc-800">
+                              {adj.user?.username ?? 'system'}
+                            </span>
+                            <span className="font-mono text-zinc-400">
+                              {adj.createdAt.slice(0, 19).replace('T', ' ')}
+                            </span>
+                          </div>
+                          {adj.metadata && (
+                            <div className="mt-1 text-[11px] text-zinc-600">
+                              {adj.metadata.before?.status ?? '—'} →{' '}
+                              {adj.metadata.after?.status ?? '—'}
+                            </div>
+                          )}
                         </div>
                       ))}
                     </div>
@@ -248,6 +298,8 @@ export function EmployeeAttendancePage() {
           </div>
         </div>
       )}
+
+      <EmployeeAttendanceRequestsSection records={rows} />
     </div>
   );
 }

@@ -32,7 +32,10 @@ describe('AttendanceModule (Ingestion, Service, Audit, CSV)', () => {
       findUnique: ReturnType<typeof vi.fn>;
       create: ReturnType<typeof vi.fn>;
     };
-    auditLog: { create: ReturnType<typeof vi.fn> };
+    auditLog: {
+      create: ReturnType<typeof vi.fn>;
+      findMany: ReturnType<typeof vi.fn>;
+    };
     $transaction: ReturnType<typeof vi.fn>;
   };
 
@@ -64,6 +67,7 @@ describe('AttendanceModule (Ingestion, Service, Audit, CSV)', () => {
       },
       auditLog: {
         create: vi.fn().mockResolvedValue({ id: 'audit-1' }),
+        findMany: vi.fn().mockResolvedValue([]),
       },
       $transaction: vi.fn(async (arg: unknown) => {
         if (Array.isArray(arg)) return Promise.all(arg);

@@ -39,7 +39,11 @@ export function NotificationBell() {
       );
     }
     setOpen(false);
-    navigate('/leave');
+    if (n.targetUrl) {
+      navigate(n.targetUrl);
+    } else {
+      navigate('/leave');
+    }
   };
 
   const handleEnablePush = async () => {
