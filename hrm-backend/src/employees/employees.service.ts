@@ -2,9 +2,11 @@ import { randomBytes } from 'node:crypto';
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { type AuthenticatedUser, isManager } from '../auth/auth.types.js';
 import { hashPassword } from '../common/security/password.util.js';
 import {
   EmploymentStatus,
@@ -239,7 +241,21 @@ export class EmployeesService {
     });
   }
 
-  async findAll(query: ListEmployeesQueryDto) {
+  private async getManagerDepartmentIds(userId: string): Promise<string[]> {
+    const scopes = await this.prisma.userDepartmentScope.findMany({
+      where: { userId },
+      select: { departmentId: true },
+    });
+    const ids = scopes.map((s) => s.departmentId);
+    if (ids.length === 0) {
+      throw new ForbiddenException(
+        'Manager has no assigned department scope',
+      );
+    }
+    return ids;
+  }
+
+  async findAll(query: ListEmployeesQueryDto, user?: AuthenticatedUser) {
     const page =
       query?.page !== undefined ? Number(query.page) : DEFAULT_PAGE;
     const limit =
@@ -275,8 +291,22 @@ export class EmployeesService {
       employmentStatus = query.employmentStatus as EmploymentStatus;
     }
 
+    let scopedDepartmentFilter: string | { in: string[] } | undefined =
+      departmentId || undefined;
+    if (isManager(user)) {
+      const scopedDeptIds = await this.getManagerDepartmentIds(user!.id);
+      if (departmentId && !scopedDeptIds.includes(departmentId)) {
+        throw new ForbiddenException(
+          'Access denied outside your assigned department scope',
+        );
+      }
+      scopedDepartmentFilter = departmentId
+        ? departmentId
+        : { in: scopedDeptIds };
+    }
+
     const where: Prisma.EmployeeWhereInput = {
-      ...(departmentId ? { departmentId } : {}),
+      ...(scopedDepartmentFilter ? { departmentId: scopedDepartmentFilter } : {}),
       ...(designationId ? { designationId } : {}),
       ...(employmentStatus ? { employmentStatus } : {}),
       ...(search
@@ -314,7 +344,7 @@ export class EmployeesService {
     };
   }
 
-  async findOne(id: string) {
+  async findOne(id: string, user?: AuthenticatedUser) {
     const employee = await this.prisma.employee.findUnique({
       where: { id },
       select: EMPLOYEE_PUBLIC_SELECT,
@@ -322,6 +352,18 @@ export class EmployeesService {
 
     if (!employee) {
       throw new NotFoundException('Employee not found');
+    }
+
+    if (isManager(user)) {
+      const scopedDeptIds = await this.getManagerDepartmentIds(user!.id);
+      if (
+        !employee.departmentId ||
+        !scopedDeptIds.includes(employee.departmentId)
+      ) {
+        throw new ForbiddenException(
+          'Access denied outside your assigned department scope',
+        );
+      }
     }
 
     return employee;

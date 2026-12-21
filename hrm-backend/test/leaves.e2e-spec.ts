@@ -86,7 +86,7 @@ describe('Leave Management (E2E)', () => {
 
     const createUser = async (
       username: string,
-      category: 'CEO' | 'HR' | 'PRODUCTION_MANAGER' | 'EMPLOYEE',
+      category: 'CEO' | 'HR' | 'MANAGER' | 'EMPLOYEE',
       permCodes: string[],
     ) => {
       const u = await prisma.user.create({
@@ -118,7 +118,7 @@ describe('Leave Management (E2E)', () => {
       'leave:read',
       'leave:approve',
     ]);
-    const pm = await createUser(`${runId}_pm`, 'PRODUCTION_MANAGER', [
+    const pm = await createUser(`${runId}_pm`, 'MANAGER', [
       'leave:read',
       'leave:approve',
     ]);
@@ -1616,7 +1616,7 @@ describe('Leave Management (E2E)', () => {
     });
     const leavesService = app.get(LeavesService);
     const pmReq = await leavesService.applyLeave(
-      { id: pmUserId, category: 'PRODUCTION_MANAGER', permissions: [] } as any,
+      { id: pmUserId, category: 'MANAGER', permissions: [] } as any,
       {
         startDate: '2027-06-09',
         endDate: '2027-06-09',
@@ -1736,7 +1736,7 @@ describe('Leave Management (E2E)', () => {
     }
 
     expect(foundEmp!.employee.category).toBe('EMPLOYEE');
-    expect(foundPm!.employee.category).toBe('PRODUCTION_MANAGER');
+    expect(foundPm!.employee.category).toBe('MANAGER');
 
     await prisma.leaveRequest.deleteMany({ where: { id: { in: [empReq.id, pmReq.id] } } });
     await prisma.employee.delete({ where: { id: pmEmp.id } });

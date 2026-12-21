@@ -11,6 +11,7 @@ import {
 import { PendingCancellationsSection } from '../../../components/leaves/PendingCancellationsSection';
 import { EnterpriseCard, StatCard } from '../../../components/ui/Card';
 import { StatusBadge } from '../../../components/ui/StatusBadge';
+import { LeaveWorkflowHistoryModal } from '../../../components/workflow/LeaveWorkflowHistoryModal';
 import { useAuth } from '../../../context/AuthContext';
 import { useI18n } from '../../../i18n/I18nContext';
 
@@ -41,6 +42,9 @@ export function CEOLeavePage() {
     decision: 'APPROVED' | 'REJECTED';
     isEarlyDecision: boolean;
   } | null>(null);
+  const [workflowRequestId, setWorkflowRequestId] = useState<string | null>(
+    null,
+  );
   const [reviewRemarks, setReviewRemarks] = useState('');
 
   const [overrideModal, setOverrideModal] =
@@ -346,7 +350,7 @@ export function CEOLeavePage() {
     !r.ceoOverrideStatus;
 
   const isCaseBOverride = (r: LeaveRequestRecord) =>
-    r.employee?.category === 'PRODUCTION_MANAGER' &&
+    r.employee?.category === 'MANAGER' &&
     r.requiresHrException === true &&
     r.exceptionStatus === 'REJECTED' &&
     Boolean(r.exceptionRemarks?.trim()) &&
@@ -357,10 +361,8 @@ export function CEOLeavePage() {
     (r.ceoOverrideStatus === 'APPROVED' ||
       (r.status === 'PENDING' &&
         !r.ceoOverrideStatus &&
-        ((r.employee?.category === 'EMPLOYEE' &&
-          r.supervisorStatus === 'APPROVED' &&
-          r.hrStatus === 'APPROVED') ||
-          (r.employee?.category === 'PRODUCTION_MANAGER' &&
+        (r.hrStatus === 'APPROVED' ||
+          (r.employee?.category === 'MANAGER' &&
             r.requiresHrException === true &&
             r.exceptionStatus === 'APPROVED') ||
           r.employee?.category === 'HR')));
@@ -369,11 +371,7 @@ export function CEOLeavePage() {
     r.status === 'PENDING' &&
     r.finalStatus === 'PENDING' &&
     !r.ceoOverrideStatus &&
-    ((r.employee?.category === 'EMPLOYEE' &&
-      (r.supervisorStatus === 'PENDING' || r.hrStatus === 'PENDING')) ||
-      (r.employee?.category === 'PRODUCTION_MANAGER' &&
-        r.requiresHrException === true &&
-        r.exceptionStatus === 'PENDING'));
+    !isNormalFinal(r);
 
   const normalFinalList = teamRequests.filter(isNormalFinal);
   const earlyDecisionList = teamRequests.filter(
@@ -427,6 +425,13 @@ export function CEOLeavePage() {
         )}
         {(isNormalFinal(r) || isEarlyDecision(r)) && (
           <>
+            <button
+              type="button"
+              onClick={() => setWorkflowRequestId(r.id)}
+              className="inline-flex min-h-[44px] items-center rounded-xl border border-[#E5EAF1] bg-white px-3.5 py-2 text-sm font-semibold text-[#172B45] hover:bg-slate-50"
+            >
+              Timeline
+            </button>
             <button
               type="button"
               onClick={() => {
@@ -1088,6 +1093,10 @@ export function CEOLeavePage() {
           </div>
         </div>
       )}
+      <LeaveWorkflowHistoryModal
+        leaveRequestId={workflowRequestId}
+        onClose={() => setWorkflowRequestId(null)}
+      />
     </div>
   );
 }

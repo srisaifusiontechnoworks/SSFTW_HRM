@@ -73,7 +73,7 @@ export function EmployeeProfilePage() {
 
   const isSupervisor = user?.category === 'SUPERVISOR';
   const canManageGuardians =
-    user?.category === 'CEO' || user?.category === 'HR';
+    user?.category === 'CEO' || user?.category === 'CIO' || user?.category === 'HR';
 
   const [identity, setIdentity] = useState<MaskedEmployeeIdentity | null>(null);
   const [identityLoading, setIdentityLoading] = useState(false);
@@ -87,9 +87,9 @@ export function EmployeeProfilePage() {
   );
 
   const canManageIdentity =
-    user?.category === 'CEO' || user?.category === 'HR';
-  const canViewUnmasked = user?.category === 'CEO';
-  const canVerifyIdentity = user?.category === 'CEO';
+    user?.category === 'CEO' || user?.category === 'CIO' || user?.category === 'HR';
+  const canViewUnmasked = user?.category === 'CEO' || user?.category === 'CIO';
+  const canVerifyIdentity = user?.category === 'CEO' || user?.category === 'CIO';
 
   const [documents, setDocuments] = useState<EmployeeDocumentRecord[]>([]);
   const [documentsLoading, setDocumentsLoading] = useState(false);
@@ -105,7 +105,7 @@ export function EmployeeProfilePage() {
   } | null>(null);
 
   const canManageDocuments =
-    user?.category === 'CEO' || user?.category === 'HR';
+    user?.category === 'CEO' || user?.category === 'CIO' || user?.category === 'HR';
 
   const [attendanceRows, setAttendanceRows] = useState<AttendanceRecord[]>([]);
   const [attendanceLoading, setAttendanceLoading] = useState(false);

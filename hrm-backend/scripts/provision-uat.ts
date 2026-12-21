@@ -7,6 +7,10 @@ import {
   UserStatus,
 } from '../src/generated/prisma/client.js';
 import { hashPassword } from '../src/common/security/password.util.js';
+import {
+  ACTIVE_PERMISSIONS,
+  CATEGORY_DEFAULT_ACTIVE_PERMISSIONS,
+} from '../src/auth/permissions.constants.js';
 
 const APPROVED_UAT_DB = 'hrm_leave_e2e_test';
 
@@ -44,36 +48,134 @@ interface UatUserSpec {
   username: string;
   email: string;
   category: UserCategory;
+  departmentCode: string | null;
+  designationName: string;
+  employeeCode: string;
+  firstName: string;
+  lastName: string;
 }
+
+const UAT_DEPARTMENTS = [
+  { code: 'PROD', name: 'Production' },
+  { code: 'PUR', name: 'Purchase' },
+  { code: 'QUAL', name: 'Quality' },
+  { code: 'STORE', name: 'Store' },
+  { code: 'STAFF', name: 'Other Staff' },
+  { code: 'INT', name: 'Interns' },
+] as const;
 
 const UAT_USERS: UatUserSpec[] = [
   {
     username: 'uat_ceo',
     email: 'uat_ceo@ssftw.local',
     category: UserCategory.CEO,
+    departmentCode: null,
+    designationName: 'CEO',
+    employeeCode: 'UAT_CEO',
+    firstName: 'UAT',
+    lastName: 'CEO',
+  },
+  {
+    username: 'uat_cio',
+    email: 'uat_cio@ssftw.local',
+    category: UserCategory.CIO,
+    departmentCode: null,
+    designationName: 'CIO',
+    employeeCode: 'UAT_CIO',
+    firstName: 'UAT',
+    lastName: 'CIO',
   },
   {
     username: 'uat_hr',
     email: 'uat_hr@ssftw.local',
     category: UserCategory.HR,
+    departmentCode: null,
+    designationName: 'HR',
+    employeeCode: 'UAT_HR',
+    firstName: 'UAT',
+    lastName: 'HR',
   },
   {
-    username: 'uat_pm',
-    email: 'uat_pm@ssftw.local',
-    category: UserCategory.PRODUCTION_MANAGER,
+    username: 'uat_mgr_prod',
+    email: 'uat_mgr_prod@ssftw.local',
+    category: UserCategory.MANAGER,
+    departmentCode: 'PROD',
+    designationName: 'Production Manager',
+    employeeCode: 'UAT_MGR_PROD',
+    firstName: 'Production',
+    lastName: 'Manager',
+  },
+  {
+    username: 'uat_mgr_qual',
+    email: 'uat_mgr_qual@ssftw.local',
+    category: UserCategory.MANAGER,
+    departmentCode: 'QUAL',
+    designationName: 'Quality Manager',
+    employeeCode: 'UAT_MGR_QUAL',
+    firstName: 'Quality',
+    lastName: 'Manager',
+  },
+  {
+    username: 'uat_mgr_pur',
+    email: 'uat_mgr_pur@ssftw.local',
+    category: UserCategory.MANAGER,
+    departmentCode: 'PUR',
+    designationName: 'Purchase Manager',
+    employeeCode: 'UAT_MGR_PUR',
+    firstName: 'Purchase',
+    lastName: 'Manager',
+  },
+  {
+    username: 'uat_mgr_store',
+    email: 'uat_mgr_store@ssftw.local',
+    category: UserCategory.MANAGER,
+    departmentCode: 'STORE',
+    designationName: 'Store Manager',
+    employeeCode: 'UAT_MGR_STORE',
+    firstName: 'Store',
+    lastName: 'Manager',
+  },
+  {
+    username: 'uat_ppc',
+    email: 'uat_ppc@ssftw.local',
+    category: UserCategory.PPC,
+    departmentCode: 'PROD',
+    designationName: 'PPC',
+    employeeCode: 'UAT_PPC',
+    firstName: 'UAT',
+    lastName: 'PPC',
+  },
+  {
+    username: 'uat_sup',
+    email: 'uat_sup@ssftw.local',
+    category: UserCategory.SUPERVISOR,
+    departmentCode: 'PROD',
+    designationName: 'Production Engineer / Shift Supervisor',
+    employeeCode: 'UAT_SUP',
+    firstName: 'Shift',
+    lastName: 'Supervisor',
   },
   {
     username: 'uat_emp',
     email: 'uat_emp@ssftw.local',
     category: UserCategory.EMPLOYEE,
+    departmentCode: 'PROD',
+    designationName: 'Operator',
+    employeeCode: 'UAT_EMP',
+    firstName: 'UAT',
+    lastName: 'Operator',
   },
 ];
+
+export { UAT_DEPARTMENTS, UAT_USERS };
 
 export async function provisionUat(
   prismaOverride?: PrismaClient,
 ): Promise<void> {
   assertIsolatedUatDatabase(process.env.DATABASE_URL);
-  const rawPassword = assertUatPassword(process.env.UAT_DEFAULT_PASSWORD);
+  const rawPassword = assertUatPassword(
+    process.env.UAT_PASSWORD ?? process.env.UAT_DEFAULT_PASSWORD,
+  );
 
   const prisma =
     prismaOverride ??
@@ -123,6 +225,8 @@ export async function provisionUat(
         lastName: string;
         designation: string;
         baseSalary: number;
+        departmentId: string | null;
+        designationId: string | null;
       }) => {
         const userId = userIds.get(params.username)!;
         const existing = await tx.employee.findUnique({
@@ -144,6 +248,8 @@ export async function provisionUat(
             firstName: params.firstName,
             lastName: params.lastName,
             designation: params.designation,
+            departmentId: params.departmentId,
+            designationId: params.designationId,
             hireDate: new Date('2025-01-01T00:00:00.000Z'),
             baseSalary: params.baseSalary,
           },
@@ -152,55 +258,137 @@ export async function provisionUat(
         return created.id;
       };
 
-      const empId = await ensureEmployee({
-        username: 'uat_emp',
-        employeeCode: 'UAT001',
-        firstName: 'UAT',
-        lastName: 'Employee',
-        designation: 'Operator',
-        baseSalary: 25000,
-      });
-
-      const pmEmpId = await ensureEmployee({
-        username: 'uat_pm',
-        employeeCode: 'UAT002',
-        firstName: 'UAT',
-        lastName: 'Supervisor',
-        designation: 'Production Manager',
-        baseSalary: 45000,
-      });
-
-      const hrEmpId = await ensureEmployee({
-        username: 'uat_hr',
-        employeeCode: 'UAT003',
-        firstName: 'UAT',
-        lastName: 'HR',
-        designation: 'HR Executive',
-        baseSalary: 40000,
-      });
-
-      const pmUserId = userIds.get('uat_pm')!;
-      const hrUserId = userIds.get('uat_hr')!;
-      const existingSup = await tx.employeeSupervisorAssignment.findFirst({
-        where: { employeeId: empId, supervisorUserId: pmUserId, isActive: true },
-        select: { id: true },
-      });
-      if (!existingSup) {
-        await tx.employeeSupervisorAssignment.create({
-          data: {
-            employeeId: empId,
-            supervisorUserId: pmUserId,
-            assignedById: hrUserId,
-            isActive: true,
-          },
+      const deptIds = new Map<string, string>();
+      for (const dept of UAT_DEPARTMENTS) {
+        const d = await tx.department.upsert({
+          where: { code: dept.code },
+          update: {},
+          create: { code: dept.code, name: dept.name },
+          select: { id: true },
         });
+        deptIds.set(dept.code, d.id);
+      }
+
+      const desigIds = new Map<string, string>();
+      for (const spec of UAT_USERS) {
+        if (!spec.departmentCode) continue;
+        const departmentId = deptIds.get(spec.departmentCode)!;
+        const key = `${spec.departmentCode}:${spec.designationName}`;
+        if (!desigIds.has(key)) {
+          const existingDesig = await tx.designation.findFirst({
+            where: { departmentId, name: spec.designationName },
+            select: { id: true },
+          });
+          const desig =
+            existingDesig ??
+            (await tx.designation.create({
+              data: { departmentId, name: spec.designationName },
+              select: { id: true },
+            }));
+          desigIds.set(key, desig.id);
+        }
+      }
+
+      const empIds = new Map<string, string>();
+      for (const spec of UAT_USERS) {
+        const departmentId = spec.departmentCode
+          ? (deptIds.get(spec.departmentCode) ?? null)
+          : null;
+        const designationId = spec.departmentCode
+          ? (desigIds.get(`${spec.departmentCode}:${spec.designationName}`) ??
+            null)
+          : null;
+        const empId = await ensureEmployee({
+          username: spec.username,
+          employeeCode: spec.employeeCode,
+          firstName: spec.firstName,
+          lastName: spec.lastName,
+          designation: spec.designationName,
+          baseSalary: 30000,
+          departmentId,
+          designationId,
+        });
+        empIds.set(spec.username, empId);
+      }
+
+      const hrUserId = userIds.get('uat_hr')!;
+      const ceoUserId = userIds.get('uat_ceo')!;
+
+      const ensureSupervisorLink = async (
+        employeeUsername: string,
+        supervisorUsername: string,
+      ) => {
+        const employeeId = empIds.get(employeeUsername)!;
+        const supervisorUserId = userIds.get(supervisorUsername)!;
+        const existingSup = await tx.employeeSupervisorAssignment.findFirst({
+          where: { employeeId, supervisorUserId, isActive: true },
+          select: { id: true },
+        });
+        if (!existingSup) {
+          await tx.employeeSupervisorAssignment.create({
+            data: {
+              employeeId,
+              supervisorUserId,
+              assignedById: hrUserId,
+              isActive: true,
+            },
+          });
+        }
+      };
+
+      await ensureSupervisorLink('uat_emp', 'uat_sup');
+      await ensureSupervisorLink('uat_sup', 'uat_ppc');
+      await ensureSupervisorLink('uat_ppc', 'uat_mgr_prod');
+
+      for (const mgrUsername of [
+        'uat_mgr_prod',
+        'uat_mgr_qual',
+        'uat_mgr_pur',
+        'uat_mgr_store',
+      ]) {
+        const spec = UAT_USERS.find((u) => u.username === mgrUsername)!;
+        const departmentId = deptIds.get(spec.departmentCode!)!;
+        const userId = userIds.get(mgrUsername)!;
+        const existingScope = await tx.userDepartmentScope.findFirst({
+          where: { userId, departmentId },
+          select: { id: true },
+        });
+        if (!existingScope) {
+          await tx.userDepartmentScope.create({
+            data: { userId, departmentId },
+          });
+        }
+      }
+
+      for (const mgrUsername of [
+        'uat_mgr_qual',
+        'uat_mgr_pur',
+        'uat_mgr_store',
+      ]) {
+        const spec = UAT_USERS.find((u) => u.username === mgrUsername)!;
+        const departmentId = deptIds.get(spec.departmentCode!)!;
+        const userId = userIds.get(mgrUsername)!;
+        const existingAuth = await tx.departmentApprovalAuthority.findFirst({
+          where: { departmentId, isActive: true },
+          select: { id: true },
+        });
+        if (!existingAuth) {
+          await tx.departmentApprovalAuthority.create({
+            data: {
+              departmentId,
+              userId,
+              assignedById: ceoUserId,
+              isActive: true,
+            },
+          });
+        }
       }
 
       const now = new Date();
       const year = now.getUTCFullYear();
       const month = now.getUTCMonth() + 1;
 
-      for (const employeeId of [empId, pmEmpId, hrEmpId]) {
+      for (const employeeId of empIds.values()) {
         await tx.leaveBalance.upsert({
           where: {
             employeeId_year_month: { employeeId, year, month },
@@ -219,71 +407,25 @@ export async function provisionUat(
         });
       }
 
-      const requiredPermissions = [
-        {
-          code: 'self_leave:create',
-          resource: 'self_leave',
-          action: 'create',
-          description: 'Apply for own leave and request cancellation',
-        },
-        {
-          code: 'self_leave:read',
-          resource: 'self_leave',
-          action: 'read',
-          description: 'View own leave requests, balance, and history',
-        },
-        {
-          code: 'leave:read',
-          resource: 'leave',
-          action: 'read',
-          description: 'View team leave requests and cancellations',
-        },
-        {
-          code: 'leave:approve',
-          resource: 'leave',
-          action: 'approve',
-          description: 'Review and decide leave requests and cancellations',
-        },
-        {
-          code: 'employee:read',
-          resource: 'employee',
-          action: 'read',
-          description: 'View employee directory and profiles',
-        },
-      ];
-
       const permissionIds = new Map<string, string>();
-      for (const perm of requiredPermissions) {
+      for (const perm of ACTIVE_PERMISSIONS) {
         const upserted = await tx.permission.upsert({
           where: { code: perm.code },
           update: {},
-          create: perm,
+          create: {
+            code: perm.code,
+            resource: perm.resource,
+            action: perm.action,
+            description: perm.description,
+          },
           select: { id: true, code: true },
         });
         permissionIds.set(upserted.code, upserted.id);
       }
 
-      const ceoUserId = userIds.get('uat_ceo')!;
-      const userPermissionMap: Record<string, string[]> = {
-        uat_ceo: ['leave:read', 'leave:approve', 'employee:read'],
-        uat_hr: [
-          'self_leave:create',
-          'self_leave:read',
-          'leave:read',
-          'leave:approve',
-          'employee:read',
-        ],
-        uat_pm: [
-          'self_leave:create',
-          'self_leave:read',
-          'leave:read',
-          'leave:approve',
-        ],
-        uat_emp: ['self_leave:create', 'self_leave:read'],
-      };
-
-      for (const [username, codes] of Object.entries(userPermissionMap)) {
-        const userId = userIds.get(username)!;
+      for (const spec of UAT_USERS) {
+        const userId = userIds.get(spec.username)!;
+        const codes = CATEGORY_DEFAULT_ACTIVE_PERMISSIONS[spec.category];
         for (const code of codes) {
           const permissionId = permissionIds.get(code)!;
           await tx.userPermission.upsert({

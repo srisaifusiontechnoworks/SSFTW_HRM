@@ -5,8 +5,16 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import type { AuthenticatedUser } from '../auth/auth.types.js';
+import {
+  type AuthenticatedUser,
+  isManager,
+  isManagerCategory,
+  isTopExecutive,
+  TOP_EXECUTIVE_CATEGORIES,
+} from '../auth/auth.types.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import type { Prisma } from '../generated/prisma/client.js';
+import { WorkflowService } from '../workflow/workflow.service.js';
 import type { AdjustLeaveBalanceDto } from './dto/adjust-leave-balance.dto.js';
 import type { ApplyLeaveDto } from './dto/apply-leave.dto.js';
 import type { LeaveQueryDto } from './dto/leave-query.dto.js';
@@ -24,7 +32,47 @@ export class LeavesService {
     private readonly prisma: PrismaService,
     private readonly balanceService: LeaveBalanceService,
     private readonly calculationService: LeaveCalculationService,
+    private readonly workflowService: WorkflowService,
   ) {}
+
+  private async startLeaveWorkflowIfAvailable(
+    tx: Prisma.TransactionClient,
+    leaveRequestId: string,
+    requester: AuthenticatedUser,
+  ): Promise<void> {
+    await this.workflowService.startWorkflow(
+      {
+        moduleType: 'LEAVE',
+        entityId: leaveRequestId,
+        requester,
+        idempotencyKey: `leave-wf:${leaveRequestId}`,
+      },
+      tx,
+    );
+  }
+
+  private async advanceLeaveWorkflowIfAvailable(
+    tx: Prisma.TransactionClient,
+    leaveRequestId: string,
+    actor: AuthenticatedUser,
+    decision: 'APPROVED' | 'REJECTED',
+    comments?: string,
+  ): Promise<void> {
+    const wf = await tx.workflowInstance?.findFirst?.({
+      where: { moduleType: 'LEAVE', entityId: leaveRequestId, status: 'PENDING' },
+      select: { id: true },
+    });
+    if (!wf) return;
+    await this.workflowService.actOnCurrentStep(
+      {
+        workflowInstanceId: wf.id,
+        actor,
+        decision,
+        comments,
+      },
+      tx,
+    );
+  }
 
   private async reassignBridgedHolidaysIfNeeded(
     tx: any,
@@ -287,7 +335,7 @@ export class LeavesService {
   }
 
   private assertHrOrCeo(user: AuthenticatedUser) {
-    if (user.category !== 'HR' && user.category !== 'CEO') {
+    if (user.category !== 'HR' && !isTopExecutive(user)) {
       throw new ForbiddenException('Only HR or CEO can perform this action');
     }
   }
@@ -296,10 +344,10 @@ export class LeavesService {
     user: AuthenticatedUser,
     employeeId: string,
   ) {
-    if (user.category === 'HR' || user.category === 'CEO') {
+    if (user.category === 'HR' || isTopExecutive(user)) {
       return;
     }
-    if (user.category === 'PRODUCTION_MANAGER') {
+    if (isManager(user)) {
       const assigned =
         await this.prisma.employeeSupervisorAssignment.findFirst({
           where: {
@@ -327,7 +375,7 @@ export class LeavesService {
   }
 
   async applyLeave(user: AuthenticatedUser, dto: ApplyLeaveDto) {
-    if (user.category === 'CEO') {
+    if (isTopExecutive(user)) {
       throw new ForbiddenException(
         'CEO does not use self-service leave application',
       );
@@ -375,7 +423,7 @@ export class LeavesService {
     const requiresHrException = !activeSupervisor;
 
     const ceos = await this.prisma.user.findMany({
-      where: { category: 'CEO', status: 'ACTIVE' },
+      where: { category: { in: [...TOP_EXECUTIVE_CATEGORIES] }, status: 'ACTIVE' },
       select: { id: true },
     });
 
@@ -521,6 +569,8 @@ export class LeavesService {
         });
       }
 
+      await this.startLeaveWorkflowIfAvailable(tx, leaveRequest.id, user);
+
       if (ceos.length > 0) {
         await tx.notificationOutbox.createMany({
           data: ceos.map((ceo) => ({
@@ -639,14 +689,27 @@ export class LeavesService {
   }
 
   async listRequests(user: AuthenticatedUser, query: LeaveQueryDto) {
+    let managerDepartmentFilter: { departmentId: { in: string[] } } | undefined;
+    if (isManager(user)) {
+      const scopes = await this.prisma.userDepartmentScope.findMany({
+        where: { userId: user.id },
+        select: { departmentId: true },
+      });
+      const scopedDeptIds = scopes.map((s) => s.departmentId);
+      if (scopedDeptIds.length === 0) {
+        return [];
+      }
+      managerDepartmentFilter = { departmentId: { in: scopedDeptIds } };
+    }
+
     const rows = await this.prisma.leaveRequest.findMany({
       where: {
         status: query.status,
         employeeId: query.employeeId,
-        employee: { userId: { not: user.id } },
-        ...(user.category === 'PRODUCTION_MANAGER'
-          ? { supervisorId: user.id }
-          : {}),
+        employee: {
+          userId: { not: user.id },
+          ...(managerDepartmentFilter ?? {}),
+        },
       },
       include: {
         allocations: true,
@@ -714,6 +777,291 @@ export class LeavesService {
     return { items, total, page, limit };
   }
 
+  async getRequestWorkflow(user: AuthenticatedUser, leaveRequestId: string) {
+    const leaveReq = await this.prisma.leaveRequest.findUnique({
+      where: { id: leaveRequestId },
+      select: {
+        id: true,
+        employeeId: true,
+        employee: { select: { userId: true, departmentId: true } },
+      },
+    });
+    if (!leaveReq) {
+      throw new NotFoundException('Leave request not found');
+    }
+
+    const wf = await this.prisma.workflowInstance?.findFirst({
+      where: { moduleType: 'LEAVE', entityId: leaveRequestId },
+      orderBy: { createdAt: 'desc' },
+      include: {
+        steps: { orderBy: { stepOrder: 'asc' } },
+        history: { orderBy: { createdAt: 'asc' } },
+      },
+    });
+    if (!wf) {
+      throw new NotFoundException('Workflow instance not found');
+    }
+
+    const isOwner = leaveReq.employee.userId === user.id;
+    const isAssignedApprover = wf.steps.some((s) => s.assignedUserId === user.id);
+
+    if (user.category === 'HR' || isTopExecutive(user)) {
+      // Authorized
+    } else if (isManager(user)) {
+      if (!isOwner && !isAssignedApprover) {
+        const scopes = await this.prisma.userDepartmentScope.findMany({
+          where: { userId: user.id },
+          select: { departmentId: true },
+        });
+        const scopedDeptIds = scopes.map((s) => s.departmentId);
+        if (
+          !leaveReq.employee.departmentId ||
+          !scopedDeptIds.includes(leaveReq.employee.departmentId)
+        ) {
+          throw new ForbiddenException(
+            'Not authorized to view this leave workflow',
+          );
+        }
+      }
+    } else if (!isOwner && !isAssignedApprover) {
+      throw new ForbiddenException(
+        'Not authorized to view this leave workflow',
+      );
+    }
+
+    return {
+      id: wf.id,
+      moduleType: wf.moduleType,
+      entityId: wf.entityId,
+      status: wf.status,
+      currentStepOrder: wf.currentStepOrder,
+      createdAt: wf.createdAt,
+      completedAt: wf.completedAt,
+      steps: wf.steps.map((s) => ({
+        id: s.id,
+        stepOrder: s.stepOrder,
+        stageType: s.stageType,
+        assignedUserId: s.assignedUserId,
+        assignedRoleCategory: s.assignedRoleCategory,
+        status: s.status,
+        skipReason: s.skipReason,
+        actedByUserId: s.actedByUserId,
+        actedAt: s.actedAt,
+        comments: s.comments,
+      })),
+      history: wf.history.map((h) => ({
+        id: h.id,
+        stepOrder: h.stepOrder,
+        action: h.action,
+        actorUserId: h.actorUserId,
+        actorCategory: h.actorCategory,
+        comments: h.comments,
+        createdAt: h.createdAt,
+      })),
+    };
+  }
+
+  async getMyPendingApprovals(user: AuthenticatedUser) {
+    if (user.category === 'EMPLOYEE') {
+      throw new ForbiddenException(
+        'Employees do not have a pending approval queue',
+      );
+    }
+
+    const steps = await this.prisma.workflowStep.findMany({
+      where: {
+        status: 'PENDING',
+        workflowInstance: {
+          moduleType: 'LEAVE',
+          status: 'PENDING',
+          requesterUserId: { not: user.id },
+        },
+        ...(user.category === 'HR'
+          ? {
+              OR: [
+                { assignedUserId: user.id },
+                { assignedUserId: null, assignedRoleCategory: 'HR' },
+              ],
+            }
+          : { assignedUserId: user.id }),
+      },
+      include: {
+        workflowInstance: {
+          select: {
+            id: true,
+            entityId: true,
+            status: true,
+            currentStepOrder: true,
+          },
+        },
+      },
+      orderBy: { stepOrder: 'asc' },
+      take: 50,
+    });
+
+    const activeSteps = steps.filter(
+      (s) => s.stepOrder === s.workflowInstance.currentStepOrder,
+    );
+    if (activeSteps.length === 0) return [];
+
+    const entityIds = activeSteps.map((s) => s.workflowInstance.entityId);
+    const leaveRequests = await this.prisma.leaveRequest.findMany({
+      where: { id: { in: entityIds }, status: 'PENDING' },
+      select: {
+        id: true,
+        startDate: true,
+        endDate: true,
+        durationDays: true,
+        clDays: true,
+        lopDays: true,
+        reason: true,
+        status: true,
+        employee: {
+          select: {
+            id: true,
+            employeeCode: true,
+            firstName: true,
+            lastName: true,
+            designation: true,
+            department: { select: { id: true, name: true } },
+          },
+        },
+      },
+    });
+    const lrMap = new Map(leaveRequests.map((lr) => [lr.id, lr]));
+
+    return activeSteps
+      .map((s) => {
+        const lr = lrMap.get(s.workflowInstance.entityId);
+        if (!lr) return null;
+        return {
+          workflowInstanceId: s.workflowInstance.id,
+          stepId: s.id,
+          stepOrder: s.stepOrder,
+          stageType: s.stageType,
+          leaveRequest: {
+            ...lr,
+            totalDays: Number(lr.durationDays ?? 0),
+          },
+        };
+      })
+      .filter((item): item is NonNullable<typeof item> => item !== null);
+  }
+
+  async actOnAssignedWorkflowStep(
+    user: AuthenticatedUser,
+    leaveRequestId: string,
+    dto: ReviewLeaveDto,
+  ) {
+    if (user.category === 'EMPLOYEE') {
+      throw new ForbiddenException(
+        'Employees cannot approve or reject leave requests',
+      );
+    }
+    if (dto.decision === 'REJECTED' && !dto.remarks?.trim()) {
+      throw new BadRequestException('Remarks are required when rejecting');
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const req = await tx.leaveRequest.findUnique({
+        where: { id: leaveRequestId },
+        include: { employee: { select: { userId: true } } },
+      });
+      if (!req) {
+        throw new NotFoundException('Leave request not found');
+      }
+      if (req.status !== 'PENDING') {
+        throw new BadRequestException('Leave request is no longer pending');
+      }
+
+      const wf = await tx.workflowInstance.findFirst({
+        where: {
+          moduleType: 'LEAVE',
+          entityId: leaveRequestId,
+          status: 'PENDING',
+        },
+        include: { steps: { orderBy: { stepOrder: 'asc' } } },
+      });
+      if (!wf) {
+        throw new NotFoundException('Active leave workflow not found');
+      }
+
+      const currentStep = wf.steps.find(
+        (s) => s.stepOrder === wf.currentStepOrder,
+      );
+      if (!currentStep || currentStep.status !== 'PENDING') {
+        throw new ConflictException('No pending workflow step available');
+      }
+      if (currentStep.assignedUserId !== user.id) {
+        throw new ForbiddenException(
+          'You are not the assigned approver for the current workflow stage',
+        );
+      }
+
+      const validStageForCategory =
+        (currentStep.stageType === 'SUPERVISOR' &&
+          user.category === 'SUPERVISOR') ||
+        (currentStep.stageType === 'PPC' && user.category === 'PPC') ||
+        (currentStep.stageType === 'DEPARTMENT_MANAGER' && isManager(user));
+
+      if (!validStageForCategory) {
+        throw new ForbiddenException(
+          'Your user category is not authorized for this workflow stage',
+        );
+      }
+
+      await this.workflowService.actOnCurrentStep(
+        {
+          workflowInstanceId: wf.id,
+          actor: user,
+          decision: dto.decision,
+          comments: dto.remarks,
+        },
+        tx,
+      );
+
+      const leaveUpdateData: Prisma.LeaveRequestUpdateInput = {
+        ...(currentStep.stageType === 'SUPERVISOR'
+          ? {
+              supervisorStatus: dto.decision,
+              supervisorReviewedById: user.id,
+              supervisorReviewedAt: new Date(),
+              supervisorRemarks: dto.remarks?.trim() ?? null,
+            }
+          : {}),
+        ...(dto.decision === 'REJECTED' ? { status: 'REJECTED' } : {}),
+      };
+
+      const updated =
+        Object.keys(leaveUpdateData).length > 0
+          ? await tx.leaveRequest.update({
+              where: { id: leaveRequestId },
+              data: leaveUpdateData,
+            })
+          : req;
+
+      if (dto.decision === 'REJECTED') {
+        await this.reassignBridgedHolidaysIfNeeded(
+          tx,
+          updated.id,
+          updated.employeeId,
+          user.id,
+        );
+      }
+
+      await tx.auditLog.create({
+        data: {
+          userId: user.id,
+          action: `LEAVE_WORKFLOW_${currentStep.stageType}_${dto.decision}`,
+          resource: 'LeaveRequest',
+          targetId: leaveRequestId,
+        },
+      });
+
+      return updated;
+    });
+  }
+
   async supervisorReview(
     user: AuthenticatedUser,
     id: string,
@@ -754,6 +1102,13 @@ export class LeavesService {
           user.id,
         );
       }
+      await this.advanceLeaveWorkflowIfAvailable(
+        tx,
+        id,
+        user,
+        dto.decision,
+        dto.remarks,
+      );
       await tx.auditLog.create({
         data: {
           userId: user.id,
@@ -803,6 +1158,13 @@ export class LeavesService {
           user.id,
         );
       }
+      await this.advanceLeaveWorkflowIfAvailable(
+        tx,
+        id,
+        user,
+        dto.decision,
+        dto.remarks,
+      );
       await tx.auditLog.create({
         data: {
           userId: user.id,
@@ -834,7 +1196,19 @@ export class LeavesService {
     if (req.employee.userId === user.id) {
       throw new ForbiddenException('Cannot approve or reject your own leave');
     }
-    if (req.status !== 'PENDING' || req.hrStatus !== 'PENDING') {
+    if (req.status !== 'PENDING') {
+      throw new BadRequestException('Leave request is not pending HR review');
+    }
+    const wf = await this.prisma.workflowInstance?.findFirst({
+      where: { moduleType: 'LEAVE', entityId: id, status: 'PENDING' },
+      include: { steps: { orderBy: { stepOrder: 'asc' } } },
+    });
+    const currentStep = wf?.steps.find(
+      (s) => s.stepOrder === wf.currentStepOrder,
+    );
+    const isWorkflowAtHr =
+      currentStep?.stageType === 'HR' && currentStep.status === 'PENDING';
+    if (!isWorkflowAtHr && req.hrStatus !== 'PENDING') {
       throw new BadRequestException('Leave request is not pending HR review');
     }
 
@@ -857,6 +1231,13 @@ export class LeavesService {
           user.id,
         );
       }
+      await this.advanceLeaveWorkflowIfAvailable(
+        tx,
+        id,
+        user,
+        dto.decision,
+        dto.remarks,
+      );
       await tx.auditLog.create({
         data: {
           userId: user.id,
@@ -886,7 +1267,7 @@ export class LeavesService {
     if (req.employee.userId === user.id) {
       throw new ForbiddenException('Cannot approve or reject your own leave');
     }
-    if (req.employee.user.category === 'HR' && user.category !== 'CEO') {
+    if (req.employee.user.category === 'HR' && !isTopExecutive(user)) {
       throw new ForbiddenException(
         'Only CEO can perform final review for HR leave requests',
       );
@@ -901,8 +1282,31 @@ export class LeavesService {
       req.requiresHrException && req.exceptionStatus === 'APPROVED';
     const ceoOverrideOk = req.ceoOverrideStatus === 'APPROVED';
     const hrDirectToCeo =
-      req.employee.user.category === 'HR' && user.category === 'CEO';
-    if (!supervisorOk && !exceptionOk && !ceoOverrideOk && !hrDirectToCeo) {
+      req.employee.user.category === 'HR' && isTopExecutive(user);
+    const wf = await this.prisma.workflowInstance?.findFirst({
+      where: { moduleType: 'LEAVE', entityId: id, status: 'PENDING' },
+      include: { steps: { orderBy: { stepOrder: 'asc' } } },
+    });
+    const currentStep = wf?.steps.find(
+      (s) => s.stepOrder === wf.currentStepOrder,
+    );
+    const workflowAtExecutive =
+      currentStep?.stageType === 'EXECUTIVE' &&
+      currentStep.status === 'PENDING';
+
+    if (wf && !workflowAtExecutive) {
+      throw new BadRequestException(
+        'Supervisor approval, HR exception approval, or CEO override approval is required before final review',
+      );
+    }
+
+    if (
+      !wf &&
+      !supervisorOk &&
+      !exceptionOk &&
+      !ceoOverrideOk &&
+      !hrDirectToCeo
+    ) {
       throw new BadRequestException(
         'Supervisor approval, HR exception approval, or CEO override approval is required before final review',
       );
@@ -961,7 +1365,7 @@ export class LeavesService {
     id: string,
     dto: ReviewLeaveDto,
   ) {
-    if (user.category !== 'CEO') {
+    if (!isTopExecutive(user)) {
       throw new ForbiddenException('Only CEO can make an early decision');
     }
     if (dto.decision === 'REJECTED' && !dto.remarks?.trim()) {
@@ -981,10 +1385,24 @@ export class LeavesService {
     if (req.status !== 'PENDING' || req.finalStatus !== 'PENDING') {
       throw new BadRequestException('Leave request is not pending');
     }
+    const wf = await this.prisma.workflowInstance?.findFirst({
+      where: { moduleType: 'LEAVE', entityId: id, status: 'PENDING' },
+      include: { steps: { orderBy: { stepOrder: 'asc' } } },
+    });
+    const currentStep = wf?.steps.find(
+      (s) => s.stepOrder === wf.currentStepOrder,
+    );
+    const isWorkflowAtEarlierStage =
+      currentStep?.status === 'PENDING' &&
+      (currentStep.stageType === 'SUPERVISOR' ||
+        currentStep.stageType === 'PPC' ||
+        currentStep.stageType === 'DEPARTMENT_MANAGER' ||
+        currentStep.stageType === 'HR');
     const hasPendingEarlierStage =
-      (!req.requiresHrException &&
-        (req.supervisorStatus === 'PENDING' || req.hrStatus === 'PENDING')) ||
-      (req.requiresHrException && req.exceptionStatus === 'PENDING');
+      isWorkflowAtEarlierStage ||
+      (!wf &&
+        ((!req.requiresHrException && req.hrStatus !== 'APPROVED') ||
+          (req.requiresHrException && req.exceptionStatus === 'PENDING')));
     if (!hasPendingEarlierStage) {
       throw new BadRequestException(
         'Request is not awaiting an earlier review; use normal final review',
@@ -1057,7 +1475,7 @@ export class LeavesService {
     id: string,
     dto: OverrideSupervisorDto,
   ) {
-    if (user.category !== 'CEO') {
+    if (!isTopExecutive(user)) {
       throw new ForbiddenException(
         'Only CEO can override supervisor decisions',
       );
@@ -1092,7 +1510,7 @@ export class LeavesService {
       Boolean(req.supervisorRemarks?.trim()) &&
       req.finalStatus === 'PENDING';
     let isCaseB =
-      req.employee.user.category === 'PRODUCTION_MANAGER' &&
+      isManagerCategory(req.employee.user.category) &&
       req.status === 'REJECTED' &&
       req.requiresHrException &&
       req.exceptionStatus === 'REJECTED' &&
@@ -1188,7 +1606,7 @@ export class LeavesService {
       });
 
       const ceos = await tx.user.findMany({
-        where: { category: 'CEO', status: 'ACTIVE' },
+        where: { category: { in: [...TOP_EXECUTIVE_CATEGORIES] }, status: 'ACTIVE' },
         select: { id: true },
       });
       if (ceos.length > 0) {
@@ -1213,7 +1631,7 @@ export class LeavesService {
   }
 
   async listCancellations(user: AuthenticatedUser, status?: 'PENDING' | 'APPROVED' | 'REJECTED') {
-    if (user.category !== 'CEO') {
+    if (!isTopExecutive(user)) {
       throw new ForbiddenException('Only CEO can view pending cancellations');
     }
     return this.prisma.leaveCancellation.findMany({
@@ -1250,7 +1668,7 @@ export class LeavesService {
     cancellationId: string,
     dto: ReviewLeaveCancellationDto,
   ) {
-    if (user.category !== 'CEO') {
+    if (!isTopExecutive(user)) {
       throw new ForbiddenException(
         'Only CEO can approve or reject cancellations',
       );
@@ -1382,7 +1800,7 @@ export class LeavesService {
   }
 
   async adjustBalance(user: AuthenticatedUser, dto: AdjustLeaveBalanceDto) {
-    if (user.category !== 'CEO') {
+    if (!isTopExecutive(user)) {
       throw new ForbiddenException('Only CEO can adjust CL balances');
     }
     if (dto.quantity === 0) {
@@ -1416,7 +1834,7 @@ export class LeavesService {
     user: AuthenticatedUser,
     dto: ProbationEligibilityDto,
   ) {
-    if (user.category !== 'CEO') {
+    if (!isTopExecutive(user)) {
       throw new ForbiddenException(
         'Only CEO can change probationary CL eligibility',
       );

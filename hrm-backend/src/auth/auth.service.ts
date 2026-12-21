@@ -165,15 +165,53 @@ export class AuthService {
     };
   }
 
-  getMe(user: AuthenticatedUser): AuthenticatedUser {
+  async getMe(
+    user: AuthenticatedUser,
+  ): Promise<AuthenticatedUser & { effectivePermissions: string[] }> {
+    const dbUser = await this.prisma.user.findUnique({
+      where: { id: user.id },
+      select: {
+        userPermissions: {
+          select: {
+            granted: true,
+            permission: { select: { code: true } },
+          },
+        },
+        userRoles: {
+          select: {
+            role: {
+              select: {
+                rolePermissions: {
+                  select: { permission: { select: { code: true } } },
+                },
+              },
+            },
+          },
+        },
+      },
+    });
+
+    const granted = new Set<string>();
+    const denied = new Set<string>();
+    for (const ur of dbUser?.userRoles ?? []) {
+      for (const rp of ur.role?.rolePermissions ?? []) {
+        granted.add(rp.permission.code);
+      }
+    }
+    for (const up of dbUser?.userPermissions ?? []) {
+      if (up.granted) {
+        granted.add(up.permission.code);
+      } else {
+        denied.add(up.permission.code);
+      }
+    }
+    for (const code of denied) {
+      granted.delete(code);
+    }
+
     return {
-      id: user.id,
-      username: user.username,
-      email: user.email,
-      category: user.category,
-      status: user.status,
-      mustChangePassword: user.mustChangePassword,
-      roles: user.roles,
+      ...user,
+      effectivePermissions: Array.from(granted).sort(),
     };
   }
 }

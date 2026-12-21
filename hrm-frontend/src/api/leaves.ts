@@ -1,4 +1,5 @@
 import { apiClient } from './client';
+import type { WorkflowInstanceResponse } from '../types/workflow';
 
 export type HalfDaySession = 'FIRST_HALF' | 'SECOND_HALF';
 export type LeaveStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELLED';
@@ -85,6 +86,31 @@ export interface LeaveRequestRecord {
     reason: string;
     isPostExpiry: boolean;
   }>;
+}
+
+export interface AssignedPendingApprovalItem {
+  workflowInstanceId: string;
+  stepId: string;
+  stepOrder: number;
+  stageType: string;
+  leaveRequest: {
+    id: string;
+    startDate: string;
+    endDate: string;
+    totalDays: number | string;
+    clDays: number | string;
+    lopDays: number | string;
+    reason: string | null;
+    status: LeaveStatus;
+    employee: {
+      id: string;
+      employeeCode: string;
+      firstName: string;
+      lastName: string;
+      designation: string | null;
+      department: { id: string; name: string } | null;
+    } | null;
+  };
 }
 
 export interface LeaveLedgerRecord {
@@ -297,4 +323,20 @@ export const leavesApi = {
       page: number;
       limit: number;
     }>(`/leaves/transactions/${employeeId}`, { params: { page, limit } }),
+
+  getRequestWorkflow: (id: string) =>
+    apiClient.get<WorkflowInstanceResponse>(`/leaves/requests/${id}/workflow`),
+
+  getMyPendingApprovals: () =>
+    apiClient.get<AssignedPendingApprovalItem[]>('/leaves/my-pending-approvals'),
+
+  actOnAssignedWorkflowStep: (
+    id: string,
+    decision: ReviewDecision,
+    remarks?: string,
+  ) =>
+    apiClient.patch(`/leaves/requests/${id}/workflow-action`, {
+      decision,
+      remarks,
+    }),
 };

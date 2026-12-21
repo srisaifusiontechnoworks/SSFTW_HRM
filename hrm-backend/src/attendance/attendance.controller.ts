@@ -54,8 +54,11 @@ export class AttendanceController {
   @ApiOperation({ summary: 'Get daily attendance summary with department counts' })
   @ApiQuery({ name: 'date', required: false, type: 'string', example: '2026-12-12' })
   @ApiResponse({ status: 200, description: 'Daily attendance summary' })
-  getDailySummary(@Query('date') date?: string) {
-    return this.attendanceService.getDailySummary(date);
+  getDailySummary(
+    @Query('date') date: string | undefined,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.attendanceService.getDailySummary(date, user);
   }
 
   @Get('employee/:employeeId')
@@ -66,8 +69,9 @@ export class AttendanceController {
   findByEmployee(
     @Param('employeeId') employeeId: string,
     @Query() query: ListAttendanceQueryDto,
+    @CurrentUser() user: AuthenticatedUser,
   ) {
-    return this.attendanceService.findByEmployee(employeeId, query);
+    return this.attendanceService.findByEmployee(employeeId, query, user);
   }
 
   @Get()
@@ -80,8 +84,11 @@ export class AttendanceController {
   @ApiQuery({ name: 'departmentId', required: false, type: 'string' })
   @ApiQuery({ name: 'status', required: false, enum: ['PRESENT', 'ABSENT', 'LATE', 'HALF_DAY', 'ON_LEAVE'] })
   @ApiResponse({ status: 200, description: 'Paginated attendance records' })
-  findAll(@Query() query: ListAttendanceQueryDto) {
-    return this.attendanceService.findAll(query);
+  findAll(
+    @Query() query: ListAttendanceQueryDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.attendanceService.findAll(query, user);
   }
 
   @Get(':id')
@@ -90,8 +97,8 @@ export class AttendanceController {
   @ApiParam({ name: 'id', type: 'string' })
   @ApiResponse({ status: 200, description: 'Attendance details' })
   @ApiResponse({ status: 404, description: 'Attendance record not found' })
-  findOne(@Param('id') id: string) {
-    return this.attendanceService.findOne(id);
+  findOne(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
+    return this.attendanceService.findOne(id, user);
   }
 
   @Post('check-in')

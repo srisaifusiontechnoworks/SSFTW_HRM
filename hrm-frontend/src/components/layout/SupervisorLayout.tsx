@@ -48,7 +48,10 @@ export function SupervisorLayout() {
     return <Navigate to="/login" replace />;
   }
 
-  if (user.category !== 'PRODUCTION_MANAGER') {
+  const isManagerRole = user.category === 'MANAGER';
+  const isOpsRole = user.category === 'PPC' || user.category === 'SUPERVISOR';
+
+  if (!isManagerRole && !isOpsRole) {
     return <Navigate to="/" replace />;
   }
 
@@ -64,7 +67,9 @@ export function SupervisorLayout() {
           <div className="text-sm font-bold tracking-wide text-white">
             SSFTW HRM
           </div>
-          <div className="text-[11px] text-zinc-400">Supervisor Portal</div>
+          <div className="text-[11px] text-zinc-400">
+            {isManagerRole ? 'Manager Portal' : 'Production Operations'}
+          </div>
         </div>
         <button
           type="button"

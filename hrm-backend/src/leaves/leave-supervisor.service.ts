@@ -35,6 +35,30 @@ export class LeaveSupervisorService {
       );
     }
 
+    // Prevent circular reporting: walk upward from the proposed supervisor's Employee record
+    let currentUserId: string | null = dto.supervisorUserId;
+    const visitedUserIds = new Set<string>([employee.userId]);
+    while (currentUserId) {
+      if (visitedUserIds.has(currentUserId)) {
+        throw new BadRequestException(
+          'Circular reporting relationship is not allowed',
+        );
+      }
+      visitedUserIds.add(currentUserId);
+      const supervisorEmployee: { id: string } | null =
+        await this.prisma.employee.findUnique({
+          where: { userId: currentUserId },
+          select: { id: true },
+        });
+      if (!supervisorEmployee) break;
+      const upstream: { supervisorUserId: string } | null =
+        await this.prisma.employeeSupervisorAssignment.findFirst({
+          where: { employeeId: supervisorEmployee.id, isActive: true },
+          select: { supervisorUserId: true },
+        });
+      currentUserId = upstream?.supervisorUserId ?? null;
+    }
+
     return this.prisma.$transaction(async (tx) => {
       await tx.employeeSupervisorAssignment.updateMany({
         where: { employeeId: dto.employeeId, isActive: true },
@@ -57,6 +81,52 @@ export class LeaveSupervisorService {
     return this.prisma.employeeSupervisorAssignment.findMany({
       where: { employeeId },
       orderBy: { assignedAt: 'desc' },
+    });
+  }
+
+  async assignDepartmentManager(
+    departmentId: string,
+    userId: string,
+    assignedById: string,
+    reason?: string,
+  ) {
+    const department = await this.prisma.department.findUnique({
+      where: { id: departmentId },
+    });
+    if (!department) {
+      throw new NotFoundException('Department not found');
+    }
+
+    const managerEmployee = await this.prisma.employee.findUnique({
+      where: { userId },
+      include: { user: { select: { status: true } } },
+    });
+    if (!managerEmployee || managerEmployee.user.status !== 'ACTIVE') {
+      throw new BadRequestException(
+        'Department manager must be an active user with an employee record',
+      );
+    }
+    if (managerEmployee.departmentId !== departmentId) {
+      throw new BadRequestException(
+        'Department manager must belong to the assigned department',
+      );
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      await tx.departmentApprovalAuthority.updateMany({
+        where: { departmentId, isActive: true },
+        data: { isActive: false, endedAt: new Date() },
+      });
+
+      return tx.departmentApprovalAuthority.create({
+        data: {
+          departmentId,
+          userId,
+          assignedById,
+          reason: reason ?? null,
+          isActive: true,
+        },
+      });
     });
   }
 

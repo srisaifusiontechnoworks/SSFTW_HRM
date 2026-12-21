@@ -522,4 +522,44 @@ describe('EmployeesService (Phase 6.1 Provisioning)', () => {
       employeesService.updateMe('user-1', { email: 'taken@ssftw.local' }),
     ).rejects.toThrow(ConflictException);
   });
+
+  it('scopes MANAGER findAll and findOne to UserDepartmentScope and denies empty or cross-department access', async () => {
+    (prismaMock as Record<string, unknown>).userDepartmentScope = {
+      findMany: vi.fn().mockResolvedValue([{ departmentId: 'dept-prod' }]),
+    };
+    const mgrUser = { id: 'u-mgr-prod', category: 'MANAGER' } as never;
+
+    await employeesService.findAll({}, mgrUser);
+    expect(prismaMock.employee.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          departmentId: { in: ['dept-prod'] },
+        }),
+      }),
+    );
+
+    // Cross-department filter in findAll -> ForbiddenException
+    await expect(
+      employeesService.findAll({ departmentId: 'dept-qual' }, mgrUser),
+    ).rejects.toThrow('Access denied outside your assigned department scope');
+
+    // Cross-department detail in findOne -> ForbiddenException
+    prismaMock.employee.findUnique.mockResolvedValueOnce({
+      id: 'emp-qual-1',
+      departmentId: 'dept-qual',
+    });
+    await expect(
+      employeesService.findOne('emp-qual-1', mgrUser),
+    ).rejects.toThrow('Access denied outside your assigned department scope');
+
+    // Empty department scope -> ForbiddenException
+    (
+      (prismaMock as Record<string, unknown>).userDepartmentScope as {
+        findMany: ReturnType<typeof vi.fn>;
+      }
+    ).findMany.mockResolvedValueOnce([]);
+    await expect(employeesService.findAll({}, mgrUser)).rejects.toThrow(
+      'Manager has no assigned department scope',
+    );
+  });
 });

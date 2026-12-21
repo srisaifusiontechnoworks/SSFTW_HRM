@@ -234,4 +234,65 @@ describe('AttendanceModule (Ingestion, Service, Audit, CSV)', () => {
       failed: 1,
     });
   });
+
+  it('scopes MANAGER findAll, findOne, findByEmployee, and getDailySummary to UserDepartmentScope', async () => {
+    (prismaMock as Record<string, unknown>).userDepartmentScope = {
+      findMany: vi.fn().mockResolvedValue([{ departmentId: 'dept-prod' }]),
+    };
+    const mgrUser = { id: 'u-mgr-prod', category: 'MANAGER' } as never;
+
+    await attendanceService.findAll({}, mgrUser);
+    expect(prismaMock.attendance.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          employee: { departmentId: { in: ['dept-prod'] } },
+        }),
+      }),
+    );
+
+    // Cross-department attendance detail -> ForbiddenException
+    prismaMock.attendance.findUnique.mockResolvedValueOnce({
+      id: 'att-qual',
+      employee: { department: { id: 'dept-qual', name: 'Quality' } },
+      punches: [],
+    });
+    await expect(
+      attendanceService.findOne('att-qual', mgrUser),
+    ).rejects.toThrow('Access denied outside your assigned department scope');
+
+    // Cross-department findByEmployee -> ForbiddenException
+    prismaMock.employee.findUnique.mockResolvedValueOnce({
+      id: 'emp-qual',
+      departmentId: 'dept-qual',
+    });
+    await expect(
+      attendanceService.findByEmployee('emp-qual', {}, mgrUser),
+    ).rejects.toThrow('Access denied outside your assigned department scope');
+
+    // Daily summary filters query by manager department scope
+    prismaMock.attendance.findMany.mockResolvedValueOnce([
+      {
+        status: AttendanceStatus.PRESENT,
+        employee: { department: { id: 'dept-prod', name: 'Production' } },
+      },
+    ]);
+    await attendanceService.getDailySummary('2026-12-12', mgrUser);
+    expect(prismaMock.attendance.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          employee: { departmentId: { in: ['dept-prod'] } },
+        }),
+      }),
+    );
+
+    // Empty department scope -> ForbiddenException
+    (
+      (prismaMock as Record<string, unknown>).userDepartmentScope as {
+        findMany: ReturnType<typeof vi.fn>;
+      }
+    ).findMany.mockResolvedValueOnce([]);
+    await expect(
+      attendanceService.getDailySummary('2026-12-12', mgrUser),
+    ).rejects.toThrow('Manager has no assigned department scope');
+  });
 });

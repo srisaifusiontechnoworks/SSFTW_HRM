@@ -6,6 +6,7 @@ import {
   NotFoundException,
   Optional,
 } from '@nestjs/common';
+import { type AuthenticatedUser, isManager } from '../auth/auth.types.js';
 import {
   AttendanceStatus,
   type Prisma,
@@ -67,7 +68,21 @@ export class AttendanceService {
     @Optional() private readonly leavesService?: LeavesService,
   ) {}
 
-  async findAll(query: ListAttendanceQueryDto) {
+  private async getManagerDepartmentIds(userId: string): Promise<string[]> {
+    const scopes = await this.prisma.userDepartmentScope.findMany({
+      where: { userId },
+      select: { departmentId: true },
+    });
+    const ids = scopes.map((s) => s.departmentId);
+    if (ids.length === 0) {
+      throw new ForbiddenException(
+        'Manager has no assigned department scope',
+      );
+    }
+    return ids;
+  }
+
+  async findAll(query: ListAttendanceQueryDto, user?: AuthenticatedUser) {
     const page =
       query?.page !== undefined ? Number(query.page) : DEFAULT_PAGE;
     const limit =
@@ -108,11 +123,27 @@ export class AttendanceService {
     const departmentId =
       typeof query?.departmentId === 'string' ? query.departmentId.trim() : '';
 
+    let scopedDepartmentFilter: string | { in: string[] } | undefined =
+      departmentId || undefined;
+    if (isManager(user)) {
+      const scopedDeptIds = await this.getManagerDepartmentIds(user!.id);
+      if (departmentId && !scopedDeptIds.includes(departmentId)) {
+        throw new ForbiddenException(
+          'Access denied outside your assigned department scope',
+        );
+      }
+      scopedDepartmentFilter = departmentId
+        ? departmentId
+        : { in: scopedDeptIds };
+    }
+
     const where: Prisma.AttendanceWhereInput = {
       ...(dateFilter ? { date: dateFilter } : {}),
       ...(employeeId ? { employeeId } : {}),
       ...(statusFilter ? { status: statusFilter } : {}),
-      ...(departmentId ? { employee: { departmentId } } : {}),
+      ...(scopedDepartmentFilter
+        ? { employee: { departmentId: scopedDepartmentFilter } }
+        : {}),
     };
 
     const skip = (page - 1) * limit;
@@ -150,7 +181,7 @@ export class AttendanceService {
     };
   }
 
-  async findOne(id: string) {
+  async findOne(id: string, user?: AuthenticatedUser) {
     const attendance = await this.prisma.attendance.findUnique({
       where: { id },
       include: {
@@ -173,18 +204,43 @@ export class AttendanceService {
       throw new NotFoundException('Attendance record not found');
     }
 
+    if (isManager(user)) {
+      const scopedDeptIds = await this.getManagerDepartmentIds(user!.id);
+      const deptId = attendance.employee?.department?.id ?? null;
+      if (!deptId || !scopedDeptIds.includes(deptId)) {
+        throw new ForbiddenException(
+          'Access denied outside your assigned department scope',
+        );
+      }
+    }
+
     return attendance;
   }
 
-  async findByEmployee(employeeId: string, query: ListAttendanceQueryDto) {
+  async findByEmployee(
+    employeeId: string,
+    query: ListAttendanceQueryDto,
+    user?: AuthenticatedUser,
+  ) {
     const employee = await this.prisma.employee.findUnique({
       where: { id: employeeId },
-      select: { id: true },
+      select: { id: true, departmentId: true },
     });
     if (!employee) {
       throw new NotFoundException('Employee not found');
     }
-    return this.findAll({ ...query, employeeId });
+    if (isManager(user)) {
+      const scopedDeptIds = await this.getManagerDepartmentIds(user!.id);
+      if (
+        !employee.departmentId ||
+        !scopedDeptIds.includes(employee.departmentId)
+      ) {
+        throw new ForbiddenException(
+          'Access denied outside your assigned department scope',
+        );
+      }
+    }
+    return this.findAll({ ...query, employeeId }, user);
   }
 
   async findMyAttendance(userId: string, query: ListAttendanceQueryDto) {
@@ -198,7 +254,11 @@ export class AttendanceService {
     return this.findAll({ ...query, employeeId: employee.id });
   }
 
-  async getDailySummary(dateStr?: string) {
+  async getDailySummary(dateStr?: string, user?: AuthenticatedUser) {
+    let scopedDeptIds: string[] | undefined;
+    if (isManager(user)) {
+      scopedDeptIds = await this.getManagerDepartmentIds(user!.id);
+    }
     const targetDate = dateStr ? new Date(dateStr) : new Date();
     if (Number.isNaN(targetDate.getTime())) {
       throw new BadRequestException('Invalid date parameter');
@@ -206,7 +266,12 @@ export class AttendanceService {
     const dateOnly = normalizeUtcDate(targetDate);
 
     const records = await this.prisma.attendance.findMany({
-      where: { date: dateOnly },
+      where: {
+        date: dateOnly,
+        ...(scopedDeptIds
+          ? { employee: { departmentId: { in: scopedDeptIds } } }
+          : {}),
+      },
       select: {
         status: true,
         employee: {

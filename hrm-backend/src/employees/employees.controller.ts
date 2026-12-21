@@ -59,8 +59,11 @@ export class EmployeesController {
   @ApiResponse({ status: 400, description: 'Invalid query parameters' })
   @ApiResponse({ status: 401, description: 'Unauthorized' })
   @ApiResponse({ status: 403, description: 'Insufficient permissions' })
-  findAll(@Query() query: ListEmployeesQueryDto) {
-    return this.employeesService.findAll(query);
+  findAll(
+    @Query() query: ListEmployeesQueryDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.employeesService.findAll(query, user);
   }
 
   @Get('me')
@@ -108,8 +111,8 @@ export class EmployeesController {
   @ApiResponse({ status: 401, description: 'Unauthorized' })
   @ApiResponse({ status: 403, description: 'Insufficient permissions' })
   @ApiResponse({ status: 404, description: 'Employee not found' })
-  findOne(@Param('id') id: string) {
-    return this.employeesService.findOne(id);
+  findOne(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
+    return this.employeesService.findOne(id, user);
   }
 
   @Patch(':id')

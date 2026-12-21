@@ -15,7 +15,7 @@ import {
   ApiResponse,
   ApiTags,
 } from '@nestjs/swagger';
-import type { AuthenticatedUser } from '../auth/auth.types.js';
+import { type AuthenticatedUser, isTopExecutive } from '../auth/auth.types.js';
 import { CurrentUser } from '../auth/decorators/current-user.decorator.js';
 import { Permissions } from '../auth/decorators/permissions.decorator.js';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
@@ -127,6 +127,34 @@ export class LeavesController {
     return this.leavesService.getRequestById(user, id);
   }
 
+  @Get('requests/:id/workflow')
+  @Permissions('self_leave:read')
+  @ApiOperation({ summary: 'Get read-only workflow steps and history for a leave request' })
+  getRequestWorkflow(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+  ) {
+    return this.leavesService.getRequestWorkflow(user, id);
+  }
+
+  @Get('my-pending-approvals')
+  @Permissions('workflow:read_assigned')
+  @ApiOperation({ summary: 'List pending leave workflow steps explicitly assigned to the current user' })
+  getMyPendingApprovals(@CurrentUser() user: AuthenticatedUser) {
+    return this.leavesService.getMyPendingApprovals(user);
+  }
+
+  @Patch('requests/:id/workflow-action')
+  @Permissions('workflow:act_assigned')
+  @ApiOperation({ summary: 'Approve or reject an explicitly assigned leave workflow step' })
+  actOnAssignedWorkflowStep(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: ReviewLeaveDto,
+  ) {
+    return this.leavesService.actOnAssignedWorkflowStep(user, id, dto);
+  }
+
   @Patch('requests/:id/supervisor-review')
   @Permissions('leave:approve')
   @ApiOperation({ summary: 'Supervisor review of a leave request' })
@@ -227,7 +255,7 @@ export class LeavesController {
     @CurrentUser() user: AuthenticatedUser,
     @Body() dto: AssignSupervisorDto,
   ) {
-    if (user.category !== 'HR' && user.category !== 'CEO') {
+    if (user.category !== 'HR' && !isTopExecutive(user)) {
       throw new ForbiddenException('Only HR or CEO can assign supervisors');
     }
     return this.supervisorService.assignSupervisor(dto, user.id);
@@ -251,7 +279,7 @@ export class LeavesController {
     @CurrentUser() user: AuthenticatedUser,
     @Body() dto: AssignShiftDto,
   ) {
-    if (user.category !== 'HR' && user.category !== 'CEO') {
+    if (user.category !== 'HR' && !isTopExecutive(user)) {
       throw new ForbiddenException('Only HR or CEO can assign shifts');
     }
     return this.supervisorService.assignShift(dto, user.id);
@@ -274,7 +302,7 @@ export class LeavesController {
     @CurrentUser() user: AuthenticatedUser,
     @Body() dto: RegularizeAbsenceDto,
   ) {
-    if (user.category !== 'HR' && user.category !== 'CEO') {
+    if (user.category !== 'HR' && !isTopExecutive(user)) {
       throw new ForbiddenException(
         'Only HR or CEO can regularize uninformed absences',
       );

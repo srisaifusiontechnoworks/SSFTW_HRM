@@ -13,8 +13,11 @@ datasource db {
 
 enum UserCategory {
   CEO
+  CIO
+  MANAGER
+  PPC
+  SUPERVISOR
   HR
-  PRODUCTION_MANAGER
   EMPLOYEE
 }
 
@@ -195,6 +198,8 @@ model User {
   finalApprovedLeaves         LeaveRequest[]                 @relation("LeaveFinalApprover")
   supervisorAssignments       EmployeeSupervisorAssignment[] @relation("AssignedSupervisor")
   supervisorAssignmentsMade   EmployeeSupervisorAssignment[] @relation("SupervisorAssigner")
+  departmentApprovals         DepartmentApprovalAuthority[]  @relation("DepartmentManagerUser")
+  departmentApprovalsMade     DepartmentApprovalAuthority[]  @relation("DepartmentManagerAssigner")
   shiftAssignmentsMade        EmployeeShiftAssignment[]      @relation("ShiftAssigner")
   probationEligibilityChanges ProbationEligibilityHistory[]  @relation("ProbationEligibilityActor")
   leaveLedgersCreated         LeaveLedger[]                  @relation("LeaveLedgerCreator")
@@ -314,8 +319,9 @@ model Department {
 
   employees        Employee[]
   designations     Designation[]
-  managerScopes    UserDepartmentScope[]
-  weeklyOffRules   WeeklyOffRule[]
+  managerScopes      UserDepartmentScope[]
+  approvalAuthorities DepartmentApprovalAuthority[]
+  weeklyOffRules     WeeklyOffRule[]
   holidayCalendars HolidayCalendar[]
 }
 
@@ -540,6 +546,24 @@ model EmployeeSupervisorAssignment {
 
   @@index([employeeId, isActive])
   @@index([supervisorUserId])
+}
+
+model DepartmentApprovalAuthority {
+  id           String    @id @default(cuid())
+  departmentId String
+  userId       String
+  assignedById String
+  reason       String?
+  isActive     Boolean   @default(true)
+  assignedAt   DateTime  @default(now())
+  endedAt      DateTime?
+
+  department Department @relation(fields: [departmentId], references: [id], onDelete: Restrict)
+  user       User       @relation("DepartmentManagerUser", fields: [userId], references: [id], onDelete: Restrict)
+  assignedBy User       @relation("DepartmentManagerAssigner", fields: [assignedById], references: [id], onDelete: Restrict)
+
+  @@index([departmentId, isActive])
+  @@index([userId, isActive])
 }
 
 model EmployeeShiftAssignment {
@@ -868,4 +892,107 @@ model AuditLog {
   @@index([userId])
   @@index([resource, targetId])
   @@index([createdAt])
+}
+
+// ---------------------------------------------------------------------------
+// Generic Approval Workflow Engine
+// ---------------------------------------------------------------------------
+
+enum WorkflowModuleType {
+  LEAVE
+  ATTENDANCE_REGULARIZATION
+  ORG_CHANGE
+  OVERTIME
+  PURCHASE
+  STORE
+}
+
+enum WorkflowStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+enum WorkflowStepStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  SKIPPED
+  CANCELLED
+}
+
+enum WorkflowStageType {
+  SUPERVISOR
+  PPC
+  DEPARTMENT_MANAGER
+  HR
+  EXECUTIVE
+}
+
+enum WorkflowHistoryAction {
+  STARTED
+  APPROVED
+  REJECTED
+  SKIPPED
+  CANCELLED
+}
+
+model WorkflowInstance {
+  id                  String             @id @default(cuid())
+  moduleType          WorkflowModuleType
+  entityId            String
+  requesterUserId     String
+  requesterEmployeeId String?
+  departmentId        String?
+  status              WorkflowStatus     @default(PENDING)
+  currentStepOrder    Int?
+  idempotencyKey      String?            @unique
+  metadata            Json?
+  createdAt           DateTime           @default(now())
+  completedAt         DateTime?
+
+  steps   WorkflowStep[]
+  history WorkflowHistory[]
+
+  @@index([moduleType, entityId, status])
+  @@index([requesterUserId, status])
+  @@index([departmentId])
+}
+
+model WorkflowStep {
+  id                   String             @id @default(cuid())
+  workflowInstanceId   String
+  stepOrder            Int
+  stageType            WorkflowStageType
+  assignedUserId       String?
+  assignedRoleCategory String?
+  status               WorkflowStepStatus @default(PENDING)
+  skipReason           String?
+  actedByUserId        String?
+  actedAt              DateTime?
+  comments             String?
+  snapshot             Json?
+
+  workflowInstance WorkflowInstance @relation(fields: [workflowInstanceId], references: [id], onDelete: Cascade)
+
+  @@unique([workflowInstanceId, stepOrder])
+  @@index([workflowInstanceId, status])
+  @@index([assignedUserId, status])
+}
+
+model WorkflowHistory {
+  id                 String                @id @default(cuid())
+  workflowInstanceId String
+  stepOrder          Int?
+  action             WorkflowHistoryAction
+  actorUserId        String?
+  actorCategory      String?
+  comments           String?
+  metadata           Json?
+  createdAt          DateTime              @default(now())
+
+  workflowInstance WorkflowInstance @relation(fields: [workflowInstanceId], references: [id], onDelete: Cascade)
+
+  @@index([workflowInstanceId, createdAt])
 }

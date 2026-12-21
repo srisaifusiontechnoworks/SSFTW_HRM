@@ -14,7 +14,7 @@ const AUTHORIZED_UAT_ACCOUNTS: ReadonlyArray<{
 }> = [
   { username: 'uat_ceo', category: UserCategory.CEO },
   { username: 'uat_hr', category: UserCategory.HR },
-  { username: 'uat_pm', category: UserCategory.PRODUCTION_MANAGER },
+  { username: 'uat_pm', category: UserCategory.MANAGER },
   { username: 'uat_emp', category: UserCategory.EMPLOYEE },
 ];
 

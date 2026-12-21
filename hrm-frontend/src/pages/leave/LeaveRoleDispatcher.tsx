@@ -3,6 +3,8 @@ import { useAuth } from '../../context/AuthContext';
 import { CEOLeavePage } from '../ceo/leave/CEOLeavePage';
 import { EmployeeLeavePage } from '../employee/leave/EmployeeLeavePage';
 import { HrLeavePage } from '../hr/leave/HrLeavePage';
+import { ManagerLeavePage } from '../manager/leave/ManagerLeavePage';
+import { PPCLeavePage } from '../ppc/leave/PPCLeavePage';
 import { SupervisorLeavePage } from '../supervisor/leave/SupervisorLeavePage';
 
 export function LeaveRoleDispatcher() {
@@ -21,11 +23,16 @@ export function LeaveRoleDispatcher() {
   switch (user.category) {
     case 'EMPLOYEE':
       return <EmployeeLeavePage />;
-    case 'PRODUCTION_MANAGER':
+    case 'SUPERVISOR':
       return <SupervisorLeavePage />;
+    case 'PPC':
+      return <PPCLeavePage />;
+    case 'MANAGER':
+      return <ManagerLeavePage />;
     case 'HR':
       return <HrLeavePage />;
     case 'CEO':
+    case 'CIO':
       return <CEOLeavePage />;
     default:
       return (
