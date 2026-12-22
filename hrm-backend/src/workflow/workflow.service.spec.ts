@@ -662,5 +662,71 @@ describe('WorkflowResolverService & WorkflowService (M6.2.4.2)', () => {
         }),
       );
     });
+
+    it('allows PPC requester to approve OVERTIME PPC pool step and blocks non-PPC', async () => {
+      prisma.workflowInstance.findUnique.mockResolvedValue({
+        id: 'wf-ot-ppc',
+        moduleType: 'OVERTIME',
+        entityId: 'cmxx2m4se000vwkvuogw8fo55',
+        requesterUserId: 'u-ppc',
+        status: 'PENDING',
+        currentStepOrder: 1,
+        steps: [
+          {
+            id: 'step-ppc',
+            stepOrder: 1,
+            stageType: 'PPC',
+            status: 'PENDING',
+            assignedUserId: null,
+          },
+          {
+            id: 'step-mgr',
+            stepOrder: 2,
+            stageType: 'DEPARTMENT_MANAGER',
+            status: 'WAITING',
+            assignedUserId: 'u-mgr',
+          },
+        ],
+      });
+      prisma.workflowStep.updateMany.mockResolvedValue({ count: 1 });
+      (prisma.workflowStep as any).update = vi.fn().mockResolvedValue({});
+      prisma.workflowInstance.update.mockResolvedValue({
+        id: 'wf-ot-ppc',
+        status: 'PENDING',
+        currentStepOrder: 2,
+      });
+
+      await expect(
+        service.actOnCurrentStep({
+          workflowInstanceId: 'wf-ot-ppc',
+          actor: mkUser('u-emp', 'EMPLOYEE'),
+          decision: 'APPROVED',
+        }),
+      ).rejects.toThrow('You are not authorized to act on the current workflow stage');
+
+      await expect(
+        service.actOnCurrentStep({
+          workflowInstanceId: 'wf-ot-ppc',
+          actor: mkUser('u-sup', 'SUPERVISOR'),
+          decision: 'APPROVED',
+        }),
+      ).rejects.toThrow('You are not authorized to act on the current workflow stage');
+
+      await expect(
+        service.actOnCurrentStep({
+          workflowInstanceId: 'wf-ot-ppc',
+          actor: mkUser('u-mgr', 'MANAGER'),
+          decision: 'APPROVED',
+        }),
+      ).rejects.toThrow('You are not authorized to act on the current workflow stage');
+
+      const res = await service.actOnCurrentStep({
+        workflowInstanceId: 'wf-ot-ppc',
+        actor: mkUser('u-ppc', 'PPC'),
+        decision: 'APPROVED',
+        comments: 'Approved by PPC',
+      });
+      expect(res.currentStepOrder).toBe(2);
+    });
   });
 });

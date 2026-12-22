@@ -33,6 +33,7 @@ import { DocumentUploadModal } from '../components/employees/DocumentUploadModal
 import { GuardianFormModal } from '../components/employees/GuardianFormModal';
 import { IdentityFormModal } from '../components/employees/IdentityFormModal';
 import { useAuth } from '../context/AuthContext';
+import { overtimeApi } from '../api/overtime';
 
 const PROFILE_TABS = [
   'Overview',
@@ -54,6 +55,14 @@ type ProfileTab = (typeof PROFILE_TABS)[number];
 export function EmployeeProfilePage() {
   const { id } = useParams<{ id: string }>();
   const { user } = useAuth();
+  const [otEligible, setOtEligible] = useState<boolean>(false);
+  const [otEligReason, setOtEligReason] = useState('');
+  const [otEligSaving, setOtEligSaving] = useState(false);
+
+  const canManageOtEligibility =
+    user?.category === 'CEO' ||
+    user?.category === 'CIO' ||
+    user?.category === 'HR';
   const [employee, setEmployee] = useState<EmployeeRecord | null>(null);
   const [activeTab, setActiveTab] = useState<ProfileTab>('Overview');
   const [loading, setLoading] = useState(true);
@@ -328,11 +337,12 @@ export function EmployeeProfilePage() {
         )}
 
         {activeTab === 'Employment Information' && (
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <Info label="Employee ID" value={employee.employeeCode} />
-            <Info label="Department" value={employee.department?.name ?? '—'} />
-            <Info
-              label="Designation"
+          <div className="space-y-6">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <Info label="Employee ID" value={employee.employeeCode} />
+              <Info label="Department" value={employee.department?.name ?? '—'} />
+              <Info
+                label="Designation"
               value={employee.designationRef?.name ?? employee.designation}
             />
             <Info
@@ -343,6 +353,51 @@ export function EmployeeProfilePage() {
             <Info label="Joining Date" value={employee.hireDate.slice(0, 10)} />
             <Info label="Username" value={employee.user.username} />
             <Info label="Account Status" value={employee.user.status} />
+          </div>
+          {canManageOtEligibility && (
+            <div className="rounded-xl border border-[#E5EAF0] bg-slate-50 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <p className="text-sm font-semibold text-[#182230]">
+                    Overtime Eligibility
+                  </p>
+                  <p className="text-xs text-[#64748B]">
+                    Current status: {otEligible ? 'Eligible' : 'Not Eligible'}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="text"
+                    value={otEligReason}
+                    onChange={(e) => setOtEligReason(e.target.value)}
+                    placeholder="Reason for eligibility change"
+                    className="rounded-lg border border-[#E5EAF0] bg-white px-3 py-1.5 text-xs"
+                  />
+                  <button
+                    type="button"
+                    disabled={otEligSaving || !otEligReason.trim()}
+                    onClick={async () => {
+                      setOtEligSaving(true);
+                      try {
+                        await overtimeApi.setEligibility(
+                          employee.id,
+                          !otEligible,
+                          otEligReason.trim(),
+                        );
+                        setOtEligible(!otEligible);
+                        setOtEligReason('');
+                      } finally {
+                        setOtEligSaving(false);
+                      }
+                    }}
+                    className="rounded-lg bg-[#2563EB] px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+                  >
+                    {otEligible ? 'Disable OT' : 'Enable OT'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
           </div>
         )}
 

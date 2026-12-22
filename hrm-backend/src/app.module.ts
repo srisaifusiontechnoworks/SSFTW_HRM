@@ -10,6 +10,7 @@ import { DesignationsModule } from './designations/designations.module.js';
 import { EmployeesModule } from './employees/employees.module.js';
 import { LeavesModule } from './leaves/leaves.module.js';
 import { NotificationsModule } from './notifications/notifications.module.js';
+import { OvertimeModule } from './overtime/overtime.module.js';
 import { PrismaModule } from './prisma/prisma.module.js';
 import { WorkflowModule } from './workflow/workflow.module.js';
 
@@ -24,6 +25,7 @@ import { WorkflowModule } from './workflow/workflow.module.js';
     AttendanceModule,
     LeavesModule,
     NotificationsModule,
+    OvertimeModule,
     WorkflowModule,
   ],
   controllers: [AppController],

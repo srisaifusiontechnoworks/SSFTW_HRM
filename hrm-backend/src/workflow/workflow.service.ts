@@ -22,6 +22,7 @@ export interface StartWorkflowInput {
   entityId: string;
   requester: AuthenticatedUser;
   idempotencyKey?: string;
+  supervisorUserId?: string;
   metadata?: Prisma.InputJsonValue;
 }
 
@@ -140,6 +141,23 @@ export class WorkflowService {
     }
 
     const resolved = await this.resolver.resolveChain(input.requester.id);
+    if (input.moduleType === 'OVERTIME') {
+      if (input.supervisorUserId) {
+        const supStep = resolved.steps.find((s) => s.stageType === 'SUPERVISOR');
+        if (supStep) {
+          supStep.status = 'PENDING';
+          supStep.skipReason = null;
+          supStep.assignedUserId = input.supervisorUserId;
+        }
+      }
+      const ppcStep = resolved.steps.find((s) => s.stageType === 'PPC');
+      if (ppcStep && ppcStep.status === 'SKIPPED') {
+        ppcStep.status = 'PENDING';
+        ppcStep.skipReason = null;
+        ppcStep.assignedUserId =
+          input.requester.category === 'PPC' ? input.requester.id : null;
+      }
+    }
     const firstPending = resolved.steps.find((s) => s.status === 'PENDING');
     if (!firstPending) {
       throw new BadRequestException('No eligible approval stage resolved');
@@ -217,10 +235,6 @@ export class WorkflowService {
       if (instance.status !== 'PENDING') {
         throw new ConflictException('Workflow is already completed');
       }
-      if (instance.requesterUserId === input.actor.id) {
-        throw new ForbiddenException('Requester cannot approve their own request');
-      }
-
       const currentStep = instance.steps.find(
         (s) => s.stepOrder === instance.currentStepOrder,
       );
@@ -228,12 +242,26 @@ export class WorkflowService {
         throw new ConflictException('No pending step available for action');
       }
 
+      const isOvertimePpcStage =
+        instance.moduleType === 'OVERTIME' &&
+        currentStep.stageType === 'PPC' &&
+        input.actor.category === 'PPC';
+
+      if (instance.requesterUserId === input.actor.id && !isOvertimePpcStage) {
+        throw new ForbiddenException('Requester cannot approve their own request');
+      }
+
       const authorized =
         currentStep.stageType === 'EXECUTIVE'
           ? isTopExecutive(input.actor)
           : currentStep.stageType === 'HR'
             ? input.actor.category === 'HR'
-            : currentStep.assignedUserId === input.actor.id;
+            : currentStep.stageType === 'PPC' &&
+                instance.moduleType === 'OVERTIME' &&
+                input.actor.category === 'PPC'
+              ? currentStep.assignedUserId === null ||
+                currentStep.assignedUserId === input.actor.id
+              : currentStep.assignedUserId === input.actor.id;
 
       if (!authorized) {
         throw new ForbiddenException(
@@ -256,7 +284,7 @@ export class WorkflowService {
         );
       }
 
-      await tx.workflowHistory.create({
+      const history = await tx.workflowHistory.create({
         data: {
           workflowInstanceId: instance.id,
           stepOrder: currentStep.stepOrder,
@@ -305,7 +333,8 @@ export class WorkflowService {
           where: { id: instance.id },
           data: { currentStepOrder: nextPending.stepOrder },
         });
-        await this.notifyStageRecipients(tx, instance, nextPending, 'wf-next');
+        const nextKeyPrefix = history?.id ? `wf-next:${history.id}` : 'wf-next';
+        await this.notifyStageRecipients(tx, instance, nextPending, nextKeyPrefix);
         return advanced;
       }
 
@@ -360,7 +389,7 @@ export class WorkflowService {
         where: { workflowInstanceId, status: 'PENDING' },
         data: { status: 'CANCELLED' },
       });
-      await tx.workflowHistory.create({
+      const history = await tx.workflowHistory.create({
         data: {
           workflowInstanceId,
           stepOrder: instance.currentStepOrder,

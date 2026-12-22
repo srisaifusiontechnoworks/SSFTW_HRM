@@ -15,11 +15,14 @@ import { EmployeeAttendancePage } from './pages/employee/attendance/EmployeeAtte
 import { EmployeeDashboardPage } from './pages/employee/dashboard/EmployeeDashboardPage';
 import { EmployeeDocumentsPage } from './pages/employee/documents/EmployeeDocumentsPage';
 import { EmployeeLeavePage } from './pages/employee/leave/EmployeeLeavePage';
+import { EmployeeOvertimePage } from './pages/employee/overtime/EmployeeOvertimePage';
+import { ManagerOvertimePage } from './pages/manager/overtime/ManagerOvertimePage';
 import { EmployeeProfilePage } from './pages/EmployeeProfilePage';
 import { EmployeeSettingsPage } from './pages/employee/settings/EmployeeSettingsPage';
 import { EmployeesPage } from './pages/EmployeesPage';
 import { RoleRoute } from './components/auth/RoleRoute';
 import { LeaveRoleDispatcher } from './pages/leave/LeaveRoleDispatcher';
+import { OvertimeRoleDispatcher } from './pages/overtime/OvertimeRoleDispatcher';
 import { LoginPage } from './pages/auth/LoginPage';
 import { ModulePlaceholderPage } from './pages/ModulePlaceholderPage';
 import { SupervisorAllocationPage } from './pages/supervisor/requests/SupervisorAllocationPage';
@@ -56,7 +59,11 @@ export function App() {
             />
             <Route
               path="overtime"
-              element={<ModulePlaceholderPage title="My Overtime" owner="Developer 2" />}
+              element={
+                <RoleRoute allowedCategories={['EMPLOYEE']}>
+                  <EmployeeOvertimePage />
+                </RoleRoute>
+              }
             />
             <Route
               path="requests"
@@ -77,7 +84,11 @@ export function App() {
             />
             <Route
               path="overtime"
-              element={<ModulePlaceholderPage title="Overtime" owner="Developer 2" />}
+              element={
+                <RoleRoute allowedCategories={['MANAGER']}>
+                  <ManagerOvertimePage />
+                </RoleRoute>
+              }
             />
             <Route path="settings" element={<EmployeeSettingsPage />} />
           </Route>
@@ -94,7 +105,11 @@ export function App() {
             />
             <Route
               path="overtime"
-              element={<ModulePlaceholderPage title="Overtime" owner="Developer 2" />}
+              element={
+                <RoleRoute allowedCategories={['SUPERVISOR', 'PPC']}>
+                  <OvertimeRoleDispatcher />
+                </RoleRoute>
+              }
             />
             <Route path="allocation" element={<SupervisorAllocationPage />} />
             <Route path="production" element={<SupervisorProductionPage />} />
@@ -133,6 +148,24 @@ export function App() {
                   ]}
                 >
                   <LeaveRoleDispatcher />
+                </RoleRoute>
+              }
+            />
+            <Route
+              path="/overtime"
+              element={
+                <RoleRoute
+                  allowedCategories={[
+                    'EMPLOYEE',
+                    'MANAGER',
+                    'PPC',
+                    'SUPERVISOR',
+                    'HR',
+                    'CEO',
+                    'CIO',
+                  ]}
+                >
+                  <OvertimeRoleDispatcher />
                 </RoleRoute>
               }
             />

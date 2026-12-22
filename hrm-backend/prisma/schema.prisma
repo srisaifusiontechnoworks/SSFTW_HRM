@@ -202,6 +202,10 @@ model User {
   departmentApprovalsMade     DepartmentApprovalAuthority[]  @relation("DepartmentManagerAssigner")
   shiftAssignmentsMade        EmployeeShiftAssignment[]      @relation("ShiftAssigner")
   probationEligibilityChanges ProbationEligibilityHistory[]  @relation("ProbationEligibilityActor")
+  overtimeEligibilityChanges  OvertimeEligibilityHistory[]   @relation("OvertimeEligibilityActor")
+  overtimeRequestsCreated     OvertimeRequest[]              @relation("OvertimeRequester")
+  overtimeRatesProposed       OvertimeRateConfig[]           @relation("OvertimeRateProposer")
+  overtimeRatesReviewed       OvertimeRateConfig[]           @relation("OvertimeRateReviewer")
   leaveLedgersCreated         LeaveLedger[]                  @relation("LeaveLedgerCreator")
   leaveCancellationsReviewed  LeaveCancellation[]            @relation("LeaveCancellationReviewer")
   uninformedAbsencesDecided   UninformedAbsence[]            @relation("UninformedAbsenceDecider")
@@ -995,4 +999,124 @@ model WorkflowHistory {
   workflowInstance WorkflowInstance @relation(fields: [workflowInstanceId], references: [id], onDelete: Cascade)
 
   @@index([workflowInstanceId, createdAt])
+}
+
+// ---------------------------------------------------------------------------
+// Overtime Management
+// ---------------------------------------------------------------------------
+
+enum OvertimeType {
+  PLANNED
+  EMERGENCY
+}
+
+enum OvertimeStatus {
+  PENDING_APPROVAL
+  RETURNED_TO_SUPERVISOR
+  APPROVED_AWAITING_ATTENDANCE
+  ATTENDANCE_VERIFIED
+  ATTENDANCE_MISMATCH
+  PAYROLL_READY
+  REJECTED
+  CANCELLED
+}
+
+enum OvertimeRateStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+model OvertimeEligibilityHistory {
+  id                String   @id @default(cuid())
+  employeeId        String
+  previousEligible  Boolean
+  eligible          Boolean
+  reason            String
+  changedById       String
+  changedAt         DateTime @default(now())
+
+  changedBy User @relation("OvertimeEligibilityActor", fields: [changedById], references: [id], onDelete: Restrict)
+
+  @@index([employeeId, changedAt])
+}
+
+model OvertimeRequest {
+  id                  String         @id @default(cuid())
+  type                OvertimeType
+  status              OvertimeStatus @default(PENDING_APPROVAL)
+  jobName             String
+  workDescription     String
+  jobCode             String?
+  departmentId        String
+  reason              String
+  requiredEmployees   Int            @default(1)
+  otDate              DateTime       @db.Date
+  startTime           String
+  endTime             String
+  actualWorkStart     DateTime?
+  requesterUserId     String
+  supervisorUserId    String?
+  rateMultiplierSnap  Decimal?       @db.Decimal(5, 2)
+  cancellationReason  String?
+  cancelledById       String?
+  cancelledAt         DateTime?
+  createdAt           DateTime       @default(now())
+  updatedAt           DateTime       @updatedAt
+
+  requester   User                        @relation("OvertimeRequester", fields: [requesterUserId], references: [id], onDelete: Restrict)
+  assignments OvertimeAssignment[]
+  history     OvertimeAssignmentHistory[]
+
+  @@index([departmentId, otDate])
+  @@index([status, otDate])
+  @@index([requesterUserId])
+}
+
+model OvertimeAssignment {
+  id               String   @id @default(cuid())
+  overtimeRequestId String
+  employeeId       String
+  shiftCode        String?
+  attendanceStatus String   @default("PENDING")
+  attendanceNotes  String?
+  createdAt        DateTime @default(now())
+
+  overtimeRequest OvertimeRequest @relation(fields: [overtimeRequestId], references: [id], onDelete: Cascade)
+
+  @@unique([overtimeRequestId, employeeId])
+  @@index([employeeId])
+}
+
+model OvertimeAssignmentHistory {
+  id                String   @id @default(cuid())
+  overtimeRequestId String
+  actorUserId       String
+  action            String
+  previousEmpIds    Json?
+  newEmpIds         Json?
+  reason            String?
+  createdAt         DateTime @default(now())
+
+  overtimeRequest OvertimeRequest @relation(fields: [overtimeRequestId], references: [id], onDelete: Cascade)
+
+  @@index([overtimeRequestId, createdAt])
+}
+
+model OvertimeRateConfig {
+  id             String             @id @default(cuid())
+  rateMultiplier Decimal            @db.Decimal(5, 2)
+  effectiveFrom  DateTime           @db.Date
+  reason         String
+  status         OvertimeRateStatus @default(PENDING)
+  proposedById   String
+  reviewedById   String?
+  reviewedAt     DateTime?
+  reviewRemarks  String?
+  createdAt      DateTime           @default(now())
+
+  proposedBy User  @relation("OvertimeRateProposer", fields: [proposedById], references: [id], onDelete: Restrict)
+  reviewedBy User? @relation("OvertimeRateReviewer", fields: [reviewedById], references: [id], onDelete: Restrict)
+
+  @@index([status, effectiveFrom])
 }
