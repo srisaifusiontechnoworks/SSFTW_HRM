@@ -728,5 +728,58 @@ describe('WorkflowResolverService & WorkflowService (M6.2.4.2)', () => {
       });
       expect(res.currentStepOrder).toBe(2);
     });
+
+    it('routes ADVANCE to HR -> EXECUTIVE for non-HR and EXECUTIVE directly for HR/ADVANCE_POLICY', async () => {
+      vi.spyOn(resolver, 'resolveChain').mockResolvedValue({
+        requesterUserId: 'u-emp',
+        requesterEmployeeId: 'emp-1',
+        departmentId: 'dept-1',
+        departmentName: 'Production',
+        steps: [
+          { stepOrder: 1, stageType: 'SUPERVISOR', status: 'PENDING', assignedUserId: 'u-sup', assignedRoleCategory: null, skipReason: null, snapshot: {} },
+          { stepOrder: 2, stageType: 'PPC', status: 'SKIPPED', assignedUserId: null, assignedRoleCategory: null, skipReason: 'No PPC', snapshot: {} },
+          { stepOrder: 3, stageType: 'DEPARTMENT_MANAGER', status: 'PENDING', assignedUserId: 'u-mgr', assignedRoleCategory: null, skipReason: null, snapshot: {} },
+          { stepOrder: 4, stageType: 'HR', status: 'PENDING', assignedUserId: null, assignedRoleCategory: 'HR', skipReason: null, snapshot: {} },
+          { stepOrder: 5, stageType: 'EXECUTIVE', status: 'PENDING', assignedUserId: null, assignedRoleCategory: 'CEO', skipReason: null, snapshot: {} },
+        ],
+      });
+      prisma.workflowInstance.findFirst.mockResolvedValue(null);
+      prisma.workflowInstance.create.mockResolvedValue({
+        id: 'wf-adv-1',
+        moduleType: 'ADVANCE',
+        entityId: 'adv-1',
+        requesterUserId: 'u-emp',
+        currentStepOrder: 4,
+      });
+
+      await service.startWorkflow({
+        moduleType: 'ADVANCE',
+        entityId: 'adv-1',
+        requester: mkUser('u-emp', 'EMPLOYEE'),
+      });
+      expect(prisma.workflowInstance.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ currentStepOrder: 4 }),
+        }),
+      );
+
+      prisma.workflowInstance.create.mockResolvedValue({
+        id: 'wf-pol-1',
+        moduleType: 'ADVANCE_POLICY',
+        entityId: 'pol-1',
+        requesterUserId: 'u-hr',
+        currentStepOrder: 5,
+      });
+      await service.startWorkflow({
+        moduleType: 'ADVANCE_POLICY',
+        entityId: 'pol-1',
+        requester: mkUser('u-hr', 'HR'),
+      });
+      expect(prisma.workflowInstance.create).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ currentStepOrder: 5 }),
+        }),
+      );
+    });
   });
 });

@@ -16,6 +16,8 @@ import { EmployeeDashboardPage } from './pages/employee/dashboard/EmployeeDashbo
 import { EmployeeDocumentsPage } from './pages/employee/documents/EmployeeDocumentsPage';
 import { EmployeeLeavePage } from './pages/employee/leave/EmployeeLeavePage';
 import { EmployeeOvertimePage } from './pages/employee/overtime/EmployeeOvertimePage';
+import { EmployeeAdvancePage } from './pages/employee/advance/EmployeeAdvancePage';
+import { ManagerAdvancePage } from './pages/manager/advance/ManagerAdvancePage';
 import { ManagerOvertimePage } from './pages/manager/overtime/ManagerOvertimePage';
 import { EmployeeProfilePage } from './pages/EmployeeProfilePage';
 import { EmployeeSettingsPage } from './pages/employee/settings/EmployeeSettingsPage';
@@ -23,6 +25,7 @@ import { EmployeesPage } from './pages/EmployeesPage';
 import { RoleRoute } from './components/auth/RoleRoute';
 import { LeaveRoleDispatcher } from './pages/leave/LeaveRoleDispatcher';
 import { OvertimeRoleDispatcher } from './pages/overtime/OvertimeRoleDispatcher';
+import { AdvanceRoleDispatcher } from './pages/advance/AdvanceRoleDispatcher';
 import { LoginPage } from './pages/auth/LoginPage';
 import { ModulePlaceholderPage } from './pages/ModulePlaceholderPage';
 import { SupervisorAllocationPage } from './pages/supervisor/requests/SupervisorAllocationPage';
@@ -66,6 +69,14 @@ export function App() {
               }
             />
             <Route
+              path="advance"
+              element={
+                <RoleRoute allowedCategories={['EMPLOYEE']}>
+                  <EmployeeAdvancePage />
+                </RoleRoute>
+              }
+            />
+            <Route
               path="requests"
               element={<ModulePlaceholderPage title="My Requests" owner="Developer 2" />}
             />
@@ -90,6 +101,14 @@ export function App() {
                 </RoleRoute>
               }
             />
+            <Route
+              path="advance"
+              element={
+                <RoleRoute allowedCategories={['MANAGER']}>
+                  <ManagerAdvancePage />
+                </RoleRoute>
+              }
+            />
             <Route path="settings" element={<EmployeeSettingsPage />} />
           </Route>
           <Route path="/supervisor" element={<ProductionOpsLayout />}>
@@ -108,6 +127,14 @@ export function App() {
               element={
                 <RoleRoute allowedCategories={['SUPERVISOR', 'PPC']}>
                   <OvertimeRoleDispatcher />
+                </RoleRoute>
+              }
+            />
+            <Route
+              path="advance"
+              element={
+                <RoleRoute allowedCategories={['SUPERVISOR', 'PPC']}>
+                  <AdvanceRoleDispatcher />
                 </RoleRoute>
               }
             />
@@ -166,6 +193,24 @@ export function App() {
                   ]}
                 >
                   <OvertimeRoleDispatcher />
+                </RoleRoute>
+              }
+            />
+            <Route
+              path="/advance"
+              element={
+                <RoleRoute
+                  allowedCategories={[
+                    'EMPLOYEE',
+                    'MANAGER',
+                    'PPC',
+                    'SUPERVISOR',
+                    'HR',
+                    'CEO',
+                    'CIO',
+                  ]}
+                >
+                  <AdvanceRoleDispatcher />
                 </RoleRoute>
               }
             />

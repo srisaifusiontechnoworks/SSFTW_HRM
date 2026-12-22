@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import {
+  Banknote,
   CalendarCheck,
   CalendarOff,
   Clock,
@@ -23,6 +24,7 @@ const EMPLOYEE_NAV = [
   { label: 'My Leave', path: '/employee/leave', icon: CalendarOff },
   { label: 'My Shifts', path: '/employee/shifts', icon: Clock },
   { label: 'My Overtime', path: '/employee/overtime', icon: Timer },
+  { label: 'My Advance', path: '/employee/advance', icon: Banknote },
   { label: 'My Requests', path: '/employee/requests', icon: Inbox },
   { label: 'My Documents', path: '/employee/documents', icon: FileText },
   { label: 'Account Settings', path: '/employee/settings', icon: Settings },

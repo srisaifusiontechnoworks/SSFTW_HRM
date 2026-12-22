@@ -158,6 +158,32 @@ export class WorkflowService {
           input.requester.category === 'PPC' ? input.requester.id : null;
       }
     }
+    if (
+      input.moduleType === 'ADVANCE' ||
+      input.moduleType === 'ADVANCE_POLICY'
+    ) {
+      for (const s of resolved.steps) {
+        if (
+          s.stageType === 'SUPERVISOR' ||
+          s.stageType === 'PPC' ||
+          s.stageType === 'DEPARTMENT_MANAGER'
+        ) {
+          s.status = 'SKIPPED';
+          s.skipReason = 'Not applicable for Advance workflow';
+        }
+        if (
+          s.stageType === 'HR' &&
+          (input.moduleType === 'ADVANCE_POLICY' ||
+            input.requester.category === 'HR')
+        ) {
+          s.status = 'SKIPPED';
+          s.skipReason =
+            input.moduleType === 'ADVANCE_POLICY'
+              ? 'Policy requires executive approval'
+              : 'Applicant is HR';
+        }
+      }
+    }
     const firstPending = resolved.steps.find((s) => s.status === 'PENDING');
     if (!firstPending) {
       throw new BadRequestException('No eligible approval stage resolved');

@@ -1,4 +1,5 @@
 import {
+  Banknote,
   BarChart3,
   Briefcase,
   Building2,
@@ -33,6 +34,7 @@ export const NAV_ITEMS: NavItem[] = [
   { label: 'Attendance', path: '/attendance', icon: CheckSquare, owner: 'Dev 1' },
   { label: 'Leave', path: '/leave', icon: Clock, owner: 'Dev 2' },
   { label: 'Overtime', path: '/overtime', icon: Clock, owner: 'Dev 2' },
+  { label: 'Advance', path: '/advance', icon: Banknote, owner: 'Dev 2' },
   { label: 'Advances', path: '/advances', icon: Wallet, owner: 'Dev 2' },
   { label: 'Payroll', path: '/payroll', icon: DollarSign, owner: 'Dev 2' },
   { label: 'Statutory', path: '/statutory', icon: ShieldCheck, owner: 'Dev 2' },
