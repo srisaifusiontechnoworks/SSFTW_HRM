@@ -37,7 +37,7 @@ describe('resetUatPasswords', () => {
           if (where.username === 'uat_hr')
             return { id: 'u-hr', category: 'HR' };
           if (where.username === 'uat_pm')
-            return { id: 'u-pm', category: 'PRODUCTION_MANAGER' };
+            return { id: 'u-pm', category: 'MANAGER' };
           return { id: 'u-emp', category: 'EMPLOYEE' };
         }),
         update: vi.fn(

@@ -22,6 +22,7 @@ import { LeaveStatsSection } from '../components/leaves/LeaveStatsSection';
 import { PendingCancellationsSection } from '../components/leaves/PendingCancellationsSection';
 import { ModalDialog } from '../components/ui/ModalDialog';
 import { StatusBadge } from '../components/ui/StatusBadge';
+import { LeaveWorkflowHistoryModal } from '../components/workflow/LeaveWorkflowHistoryModal';
 import { useAuth } from '../context/AuthContext';
 import { useI18n } from '../i18n/I18nContext';
 
@@ -37,7 +38,7 @@ export function LeavesPage() {
   const { user } = useAuth();
   const { t } = useI18n();
   const isManagerOrHr =
-    user?.category === 'PRODUCTION_MANAGER' ||
+    user?.category === 'MANAGER' ||
     user?.category === 'HR' ||
     user?.category === 'CEO';
   const isHrOrCeo = user?.category === 'HR' || user?.category === 'CEO';
@@ -133,6 +134,9 @@ export function LeavesPage() {
     null,
   );
   const [cancelReason, setCancelReason] = useState('');
+  const [workflowRequestId, setWorkflowRequestId] = useState<string | null>(
+    null,
+  );
 
   const [reviewCancelModal, setReviewCancelModal] = useState<{
     item: LeaveCancellationRecord;
@@ -334,7 +338,7 @@ export function LeavesPage() {
     setSubmitting(true);
     setError(null);
     try {
-      if (user?.category === 'PRODUCTION_MANAGER') {
+      if (user?.category === 'MANAGER') {
         await leavesApi.supervisorReview(
           req.id,
           decision,
@@ -749,6 +753,13 @@ export function LeavesPage() {
                     </div>
                     <div className="flex items-center gap-3">
                       <StatusBadge status={r.status} />
+                      <button
+                        type="button"
+                        onClick={() => setWorkflowRequestId(r.id)}
+                        className="min-h-[44px] rounded-xl border border-[#E5EAF1] bg-white px-3.5 py-2 text-sm font-semibold text-[#172B45] hover:bg-slate-50"
+                      >
+                        Timeline
+                      </button>
                       {r.status === 'APPROVED' &&
                         (r.cancellations?.some((c) => c.status === 'PENDING') ? (
                           <span className="inline-flex min-h-[44px] items-center rounded-xl border border-amber-300 bg-amber-50 px-4 py-2 text-sm font-semibold text-amber-800">
@@ -868,7 +879,7 @@ export function LeavesPage() {
                 !r.ceoOverrideStatus;
 
               const isCaseBOverride = (r: LeaveRequestRecord) =>
-                r.employee?.category === 'PRODUCTION_MANAGER' &&
+                r.employee?.category === 'MANAGER' &&
                 r.status === 'REJECTED' &&
                 r.requiresHrException === true &&
                 r.exceptionStatus === 'REJECTED' &&
@@ -886,7 +897,7 @@ export function LeavesPage() {
                     ((r.employee?.category === 'EMPLOYEE' &&
                       r.supervisorStatus === 'APPROVED' &&
                       r.hrStatus === 'APPROVED') ||
-                      (r.employee?.category === 'PRODUCTION_MANAGER' &&
+                      (r.employee?.category === 'MANAGER' &&
                         r.requiresHrException === true &&
                         r.exceptionStatus === 'APPROVED') ||
                       r.employee?.category === 'HR')));
@@ -897,7 +908,7 @@ export function LeavesPage() {
                 !r.ceoOverrideStatus &&
                 ((r.employee?.category === 'EMPLOYEE' &&
                   (r.supervisorStatus === 'PENDING' || r.hrStatus === 'PENDING')) ||
-                  (r.employee?.category === 'PRODUCTION_MANAGER' &&
+                  (r.employee?.category === 'MANAGER' &&
                     r.requiresHrException === true &&
                     r.exceptionStatus === 'PENDING'));
 
@@ -1180,7 +1191,7 @@ export function LeavesPage() {
               const hrExceptionList = hrBase.filter(
                 (r) =>
                   r.status === 'PENDING' &&
-                  r.employee?.category === 'PRODUCTION_MANAGER' &&
+                  r.employee?.category === 'MANAGER' &&
                   r.requiresHrException === true &&
                   r.exceptionStatus === 'PENDING',
               );
@@ -1448,7 +1459,7 @@ export function LeavesPage() {
                           r.supervisorReviewedById === r.supervisorId &&
                           Boolean(r.supervisorReviewedAt) &&
                           Boolean(r.supervisorRemarks?.trim())) ||
-                          (r.employee?.category === 'PRODUCTION_MANAGER' &&
+                          (r.employee?.category === 'MANAGER' &&
                             r.requiresHrException === true &&
                             r.exceptionStatus === 'REJECTED' &&
                             Boolean(r.exceptionReviewedById) &&
@@ -1468,7 +1479,7 @@ export function LeavesPage() {
                           </button>
                         )}
                       {r.status === 'PENDING' &&
-                        (user?.category === 'PRODUCTION_MANAGER'
+                        (user?.category === 'MANAGER'
                           ? r.supervisorStatus === 'PENDING'
                           : user?.category === 'CEO' ||
                             (r.requiresHrException &&
@@ -2046,6 +2057,10 @@ export function LeavesPage() {
           </div>
         </form>
       </ModalDialog>
+      <LeaveWorkflowHistoryModal
+        leaveRequestId={workflowRequestId}
+        onClose={() => setWorkflowRequestId(null)}
+      />
     </div>
   );
 }

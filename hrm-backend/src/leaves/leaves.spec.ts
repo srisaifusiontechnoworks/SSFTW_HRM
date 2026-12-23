@@ -208,7 +208,8 @@ describe('Leave Management', () => {
       leaveRequest: {
         findUnique: vi.fn().mockResolvedValue({
           id: 'lr-1',
-          employee: { userId: 'user-1' },
+          $executeRaw: vi.fn().mockResolvedValue(1),
+        employee: { userId: 'user-1' },
           supervisorId: 'user-1',
           status: 'PENDING',
           supervisorStatus: 'PENDING',
@@ -219,10 +220,11 @@ describe('Leave Management', () => {
       prisma as never,
       {} as never,
       {} as never,
+      { startWorkflow: vi.fn(), actOnCurrentStep: vi.fn() } as never,
     );
     await expect(
       service.supervisorReview(
-        { id: 'user-1', category: 'PRODUCTION_MANAGER' } as never,
+        { id: 'user-1', category: 'MANAGER' } as never,
         'lr-1',
         { decision: 'APPROVED' },
       ),
@@ -248,6 +250,7 @@ describe('Leave Management', () => {
       prisma as never,
       {} as never,
       {} as never,
+      { startWorkflow: vi.fn(), actOnCurrentStep: vi.fn() } as never,
     );
     await expect(
       service.requestCancellation(
@@ -291,6 +294,7 @@ describe('Leave Management', () => {
       prisma as never,
       { recordLedgerEntry } as never,
       {} as never,
+      { startWorkflow: vi.fn(), actOnCurrentStep: vi.fn() } as never,
     );
     await expect(
       service.reviewCancellation(
@@ -345,7 +349,8 @@ describe('Leave Management', () => {
               employeeId: 'emp-1',
               startDate: new Date('2026-12-21T00:00:00Z'),
               allocations: [],
-              employee: { userId: 'user-emp-1' },
+              $executeRaw: vi.fn().mockResolvedValue(1),
+        employee: { userId: 'user-emp-1' },
             },
           })
           .mockResolvedValueOnce({
@@ -357,7 +362,8 @@ describe('Leave Management', () => {
               employeeId: 'emp-1',
               startDate: new Date('2026-12-22T00:00:00Z'),
               allocations: [],
-              employee: { userId: 'user-emp-1' },
+              $executeRaw: vi.fn().mockResolvedValue(1),
+        employee: { userId: 'user-emp-1' },
             },
           }),
       },
@@ -368,6 +374,7 @@ describe('Leave Management', () => {
       prisma as never,
       { recordLedgerEntry: vi.fn() } as never,
       {} as never,
+      { startWorkflow: vi.fn(), actOnCurrentStep: vi.fn() } as never,
     );
 
     await service.reviewCancellation(
@@ -426,6 +433,7 @@ describe('Leave Management', () => {
       prisma as never,
       { recordLedgerEntry } as never,
       {} as never,
+      { startWorkflow: vi.fn(), actOnCurrentStep: vi.fn() } as never,
     );
 
     await expect(
@@ -535,10 +543,11 @@ describe('Leave Management', () => {
       prisma as never,
       {} as never,
       {} as never,
+      { startWorkflow: vi.fn(), actOnCurrentStep: vi.fn() } as never,
     );
     await expect(
       service.getRequestById(
-        { id: 'pm-1', category: 'PRODUCTION_MANAGER' } as never,
+        { id: 'pm-1', category: 'MANAGER' } as never,
         'lr-1',
       ),
     ).rejects.toThrow(ForbiddenException);
@@ -554,10 +563,11 @@ describe('Leave Management', () => {
       prisma as never,
       {} as never,
       {} as never,
+      { startWorkflow: vi.fn(), actOnCurrentStep: vi.fn() } as never,
     );
     await expect(
       service.assertCanAccessEmployeeScope(
-        { id: 'pm-1', category: 'PRODUCTION_MANAGER' } as never,
+        { id: 'pm-1', category: 'MANAGER' } as never,
         'emp-1',
       ),
     ).resolves.toBeUndefined();
@@ -574,6 +584,7 @@ describe('Leave Management', () => {
       prisma as never,
       {} as never,
       {} as never,
+      { startWorkflow: vi.fn(), actOnCurrentStep: vi.fn() } as never,
     );
     const res = await service.getEmployeeTransactions(
       { id: 'hr-1', category: 'HR' } as never,
@@ -590,7 +601,12 @@ describe('Leave Management', () => {
   });
 
   it('rejects invalid pagination parameters on transactions endpoint', async () => {
-    const service = new LeavesService({} as never, {} as never, {} as never);
+    const service = new LeavesService(
+      {} as never,
+      {} as never,
+      {} as never,
+      { startWorkflow: vi.fn(), actOnCurrentStep: vi.fn() } as never,
+    );
     await expect(
       service.getEmployeeTransactions(
         { id: 'hr-1', category: 'HR' } as never,
@@ -971,6 +987,7 @@ describe('Leave Management', () => {
     it('rejects zero-duration leave request (single day on Sunday weekly off) with BadRequestException', async () => {
       const baseMock: any = {
         ...createSundayOffPrisma(),
+        $executeRaw: vi.fn().mockResolvedValue(1),
         employee: {
           findUnique: vi.fn().mockResolvedValue({
             id: 'emp-1',
@@ -993,7 +1010,6 @@ describe('Leave Management', () => {
         leaveRequestAllocation: {
           groupBy: vi.fn().mockResolvedValue([]),
         },
-        $executeRaw: vi.fn().mockResolvedValue(1),
         $transaction: vi.fn(async (fn: any) => fn(prismaMock)),
       };
       const prismaMock = new Proxy(baseMock, {
@@ -1015,6 +1031,7 @@ describe('Leave Management', () => {
         prismaMock,
         balanceService,
         calc,
+        { startWorkflow: vi.fn(), actOnCurrentStep: vi.fn() } as never,
       );
 
       await expect(
@@ -1027,6 +1044,790 @@ describe('Leave Management', () => {
           } as any,
         ),
       ).rejects.toThrow('Leave request must include at least one working-session absence day');
+    });
+
+    it('invokes workflowService.startWorkflow with moduleType=LEAVE, entityId, requester, idempotencyKey, and exact tx', async () => {
+      const startWorkflow = vi.fn().mockResolvedValue({ id: 'wf-1' });
+      const txMock = {
+        $executeRaw: vi.fn().mockResolvedValue(1),
+        employee: {
+          findUnique: vi.fn().mockResolvedValue({
+            id: 'emp-1',
+            userId: 'user-1',
+            employmentStatus: 'ACTIVE',
+            hireDate: new Date('2024-01-01'),
+            departmentId: 'dept-1',
+            user: { category: 'EMPLOYEE' },
+            supervisorAssignments: [{ supervisorUserId: 'sup-1' }],
+          }),
+        },
+        leaveRequest: {
+          findFirst: vi.fn().mockResolvedValue(null),
+          create: vi.fn().mockResolvedValue({ id: 'lr-100', totalDays: 1 }),
+        },
+        leaveRequestAllocation: {
+          createMany: vi.fn(),
+          groupBy: vi.fn().mockResolvedValue([]),
+        },
+        leaveRequestDay: { createMany: vi.fn() },
+        uninformedAbsence: { findFirst: vi.fn().mockResolvedValue(null) },
+        notificationOutbox: { createMany: vi.fn() },
+        auditLog: { create: vi.fn() },
+      };
+      const prismaMock = {
+        employee: txMock.employee,
+        leaveRequest: {
+          findMany: vi.fn().mockResolvedValue([]),
+          findFirst: txMock.leaveRequest.findFirst,
+          create: txMock.leaveRequest.create,
+        },
+        user: { findMany: vi.fn().mockResolvedValue([]) },
+        employeeSupervisorAssignment: {
+          findFirst: vi.fn().mockResolvedValue({ supervisorUserId: 'sup-1' }),
+        },
+        $transaction: vi.fn(async (cb: (tx: typeof txMock) => Promise<unknown>) =>
+          cb(txMock),
+        ),
+      } as any;
+      const balanceService = {
+        lockLeaveBalancesForEmployee: vi.fn(),
+        getAvailableCl: vi.fn().mockResolvedValue(1),
+        reserveCl: vi.fn(),
+      } as any;
+      const calc = {
+        calculateLeave: vi.fn().mockResolvedValue({
+          totalDays: 1,
+          clDays: 1,
+          lopDays: 0,
+          bridgedDays: 0,
+          allocations: [{ year: 2026, month: 12, clDays: 1, lopDays: 0, bridgedDays: 0 }],
+          days: [],
+        }),
+      } as any;
+
+      const service = new LeavesService(prismaMock, balanceService, calc, {
+        startWorkflow,
+        actOnCurrentStep: vi.fn(),
+      } as never);
+      const requester = { id: 'user-1', category: 'EMPLOYEE' } as any;
+
+      const futureDate = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Kolkata',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).format(new Date(Date.now() + 2 * 24 * 60 * 60 * 1000));
+
+      await service.applyLeave(requester, {
+        startDate: futureDate,
+        endDate: futureDate,
+        reason: 'Personal',
+      });
+
+      expect(startWorkflow).toHaveBeenCalledTimes(1);
+      expect(startWorkflow).toHaveBeenCalledWith(
+        {
+          moduleType: 'LEAVE',
+          entityId: 'lr-100',
+          requester,
+          idempotencyKey: 'leave-wf:lr-100',
+        },
+        txMock,
+      );
+    });
+
+    it('propagates workflowService.startWorkflow failure so the transaction aborts', async () => {
+      const startWorkflow = vi
+        .fn()
+        .mockRejectedValueOnce(new Error('Workflow init failed'));
+      const txMock = {
+        $executeRaw: vi.fn().mockResolvedValue(1),
+        employee: {
+          findUnique: vi.fn().mockResolvedValue({
+            id: 'emp-1',
+            userId: 'user-1',
+            employmentStatus: 'ACTIVE',
+            hireDate: new Date('2024-01-01'),
+            departmentId: 'dept-1',
+            user: { category: 'EMPLOYEE' },
+            supervisorAssignments: [{ supervisorUserId: 'sup-1' }],
+          }),
+        },
+        leaveRequest: {
+          findFirst: vi.fn().mockResolvedValue(null),
+          create: vi.fn().mockResolvedValue({ id: 'lr-101', totalDays: 1 }),
+        },
+        leaveRequestAllocation: {
+          createMany: vi.fn(),
+          groupBy: vi.fn().mockResolvedValue([]),
+        },
+        leaveRequestDay: { createMany: vi.fn() },
+        uninformedAbsence: { findFirst: vi.fn().mockResolvedValue(null) },
+        notificationOutbox: { createMany: vi.fn() },
+        auditLog: { create: vi.fn() },
+      };
+      const prismaMock = {
+        employee: txMock.employee,
+        leaveRequest: {
+          findMany: vi.fn().mockResolvedValue([]),
+          findFirst: txMock.leaveRequest.findFirst,
+          create: txMock.leaveRequest.create,
+        },
+        user: { findMany: vi.fn().mockResolvedValue([]) },
+        employeeSupervisorAssignment: {
+          findFirst: vi.fn().mockResolvedValue({ supervisorUserId: 'sup-1' }),
+        },
+        $transaction: vi.fn(async (cb: (tx: typeof txMock) => Promise<unknown>) =>
+          cb(txMock),
+        ),
+      } as any;
+      const balanceService = {
+        lockLeaveBalancesForEmployee: vi.fn(),
+        getAvailableCl: vi.fn().mockResolvedValue(1),
+        reserveCl: vi.fn(),
+      } as any;
+      const calc = {
+        calculateLeave: vi.fn().mockResolvedValue({
+          totalDays: 1,
+          clDays: 1,
+          lopDays: 0,
+          bridgedDays: 0,
+          allocations: [{ year: 2026, month: 12, clDays: 1, lopDays: 0, bridgedDays: 0 }],
+          days: [],
+        }),
+      } as any;
+
+      const service = new LeavesService(prismaMock, balanceService, calc, {
+        startWorkflow,
+        actOnCurrentStep: vi.fn(),
+      } as never);
+
+      const futureDate = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Kolkata',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).format(new Date(Date.now() + 2 * 24 * 60 * 60 * 1000));
+
+      await expect(
+        service.applyLeave(
+          { id: 'user-1', category: 'EMPLOYEE' } as any,
+          { startDate: futureDate, endDate: futureDate, reason: 'Personal' },
+        ),
+      ).rejects.toThrow('Workflow init failed');
+    });
+
+    it('advances workflowService.actOnCurrentStep with exact tx in supervisorReview', async () => {
+      const actOnCurrentStep = vi.fn().mockResolvedValue({ id: 'wf-1' });
+      const txMock = {
+        leaveRequest: {
+          findUnique: vi.fn().mockResolvedValue({
+            id: 'lr-200',
+            employeeId: 'emp-1',
+            status: 'PENDING',
+            supervisorStatus: 'PENDING',
+            supervisorId: 'u-mgr',
+            $executeRaw: vi.fn().mockResolvedValue(1),
+        employee: { userId: 'u-emp' },
+          }),
+          update: vi.fn().mockResolvedValue({
+            id: 'lr-200',
+            employeeId: 'emp-1',
+            supervisorStatus: 'APPROVED',
+          }),
+        },
+        workflowInstance: {
+          findFirst: vi.fn().mockResolvedValue({ id: 'wf-200' }),
+        },
+        auditLog: { create: vi.fn() },
+      };
+      const prismaMock = {
+        leaveRequest: txMock.leaveRequest,
+        $transaction: vi.fn(async (cb: (tx: typeof txMock) => Promise<unknown>) =>
+          cb(txMock),
+        ),
+      } as any;
+
+      const service = new LeavesService(
+        prismaMock,
+        {} as never,
+        {} as never,
+        { startWorkflow: vi.fn(), actOnCurrentStep } as never,
+      );
+      const actor = { id: 'u-mgr', category: 'MANAGER' } as any;
+
+      await service.supervisorReview(actor, 'lr-200', {
+        decision: 'APPROVED',
+        remarks: 'Approved by manager',
+      });
+
+      expect(actOnCurrentStep).toHaveBeenCalledTimes(1);
+      expect(actOnCurrentStep).toHaveBeenCalledWith(
+        {
+          workflowInstanceId: 'wf-200',
+          actor,
+          decision: 'APPROVED',
+          comments: 'Approved by manager',
+        },
+        txMock,
+      );
+    });
+
+    it('advances workflowService.actOnCurrentStep with exact tx in exceptionReview and hrReview', async () => {
+      const actOnCurrentStep = vi.fn().mockResolvedValue({ id: 'wf-hr' });
+      const txMock = {
+        leaveRequest: {
+          findUnique: vi.fn().mockResolvedValue({
+            id: 'lr-201',
+            employeeId: 'emp-1',
+            status: 'PENDING',
+            requiresHrException: true,
+            exceptionStatus: 'PENDING',
+            supervisorStatus: 'APPROVED',
+            hrStatus: 'PENDING',
+            employee: { userId: 'u-emp', user: { category: 'EMPLOYEE' } },
+          }),
+          update: vi.fn().mockResolvedValue({
+            id: 'lr-201',
+            employeeId: 'emp-1',
+            hrStatus: 'APPROVED',
+          }),
+        },
+        workflowInstance: {
+          findFirst: vi.fn().mockResolvedValue({ id: 'wf-201' }),
+        },
+        auditLog: { create: vi.fn() },
+      };
+      const prismaMock = {
+        leaveRequest: txMock.leaveRequest,
+        $transaction: vi.fn(async (cb: (tx: typeof txMock) => Promise<unknown>) =>
+          cb(txMock),
+        ),
+      } as any;
+
+      const service = new LeavesService(
+        prismaMock,
+        {} as never,
+        {} as never,
+        { startWorkflow: vi.fn(), actOnCurrentStep } as never,
+      );
+      const hrActor = { id: 'u-hr', category: 'HR' } as any;
+
+      await service.exceptionReview(hrActor, 'lr-201', {
+        decision: 'APPROVED',
+        remarks: 'Exception cleared',
+      });
+      await service.hrReview(hrActor, 'lr-201', {
+        decision: 'APPROVED',
+        remarks: 'HR cleared',
+      });
+
+      expect(actOnCurrentStep).toHaveBeenCalledTimes(2);
+      expect(actOnCurrentStep).toHaveBeenNthCalledWith(
+        1,
+        {
+          workflowInstanceId: 'wf-201',
+          actor: hrActor,
+          decision: 'APPROVED',
+          comments: 'Exception cleared',
+        },
+        txMock,
+      );
+      expect(actOnCurrentStep).toHaveBeenNthCalledWith(
+        2,
+        {
+          workflowInstanceId: 'wf-201',
+          actor: hrActor,
+          decision: 'APPROVED',
+          comments: 'HR cleared',
+        },
+        txMock,
+      );
+    });
+
+    it('enforces CEO/CIO authority and advances workflowService.actOnCurrentStep in finalReview and earlyDecision', async () => {
+      const actOnCurrentStep = vi.fn().mockResolvedValue({ id: 'wf-fin' });
+      const txMock = {
+        leaveRequest: {
+          findUnique: vi.fn().mockResolvedValue({
+            id: 'lr-202',
+            employeeId: 'emp-1',
+            status: 'PENDING',
+            supervisorStatus: 'APPROVED',
+            hrStatus: 'APPROVED',
+            finalStatus: 'PENDING',
+            exceptionStatus: 'NONE',
+            requiresHrException: false,
+            allocations: [],
+            employee: { userId: 'u-emp', user: { category: 'EMPLOYEE' } },
+          }),
+          update: vi.fn().mockResolvedValue({
+            id: 'lr-202',
+            employeeId: 'emp-1',
+            status: 'APPROVED',
+            finalApproverId: 'u-cio',
+          }),
+        },
+        workflowInstance: {
+          findFirst: vi.fn().mockResolvedValue({ id: 'wf-202' }),
+        },
+        auditLog: { create: vi.fn() },
+      };
+      const prismaMock = {
+        leaveRequest: txMock.leaveRequest,
+        $transaction: vi.fn(async (cb: (tx: typeof txMock) => Promise<unknown>) =>
+          cb(txMock),
+        ),
+      } as any;
+
+      const service = new LeavesService(
+        prismaMock,
+        {} as never,
+        {} as never,
+        { startWorkflow: vi.fn(), actOnCurrentStep } as never,
+      );
+      const cioActor = { id: 'u-cio', category: 'CIO' } as any;
+      const hrActor = { id: 'u-hr', category: 'HR' } as any;
+
+      await expect(
+        service.earlyDecision(hrActor, 'lr-202', { decision: 'APPROVED' }),
+      ).rejects.toThrow(ForbiddenException);
+
+      await service.finalReview(cioActor, 'lr-202', {
+        decision: 'APPROVED',
+        remarks: 'CIO approved',
+      });
+      txMock.leaveRequest.findUnique.mockResolvedValueOnce({
+        id: 'lr-202',
+        employeeId: 'emp-1',
+        status: 'PENDING',
+        supervisorStatus: 'PENDING',
+        hrStatus: 'PENDING',
+        finalStatus: 'PENDING',
+        exceptionStatus: 'NONE',
+        requiresHrException: false,
+        allocations: [],
+        employee: { userId: 'u-emp', user: { category: 'EMPLOYEE' } },
+      });
+      await service.earlyDecision(cioActor, 'lr-202', {
+        decision: 'APPROVED',
+        remarks: 'CIO early',
+      });
+
+      expect(actOnCurrentStep).toHaveBeenCalledTimes(2);
+      expect(actOnCurrentStep).toHaveBeenNthCalledWith(
+        1,
+        {
+          workflowInstanceId: 'wf-202',
+          actor: cioActor,
+          decision: 'APPROVED',
+          comments: 'CIO approved',
+        },
+        txMock,
+      );
+      expect(actOnCurrentStep).toHaveBeenNthCalledWith(
+        2,
+        {
+          workflowInstanceId: 'wf-202',
+          actor: cioActor,
+          decision: 'APPROVED',
+          comments: 'CIO early',
+        },
+        txMock,
+      );
+    });
+
+    it('keeps cancellation listing/review CEO/CIO-only and isolated from WorkflowService.actOnCurrentStep', async () => {
+      const actOnCurrentStep = vi.fn();
+      const prismaMock = {
+        leaveCancellation: {
+          findMany: vi.fn().mockResolvedValue([]),
+        },
+      } as any;
+      const service = new LeavesService(
+        prismaMock,
+        {} as never,
+        {} as never,
+        { startWorkflow: vi.fn(), actOnCurrentStep } as never,
+      );
+
+      for (const cat of ['HR', 'MANAGER', 'PPC', 'SUPERVISOR', 'EMPLOYEE'] as const) {
+        await expect(
+          service.listCancellations({ id: `u-${cat}`, category: cat } as any),
+        ).rejects.toThrow('Only CEO can view pending cancellations');
+        await expect(
+          service.reviewCancellation(
+            { id: `u-${cat}`, category: cat } as any,
+            'cancel-1',
+            { decision: 'APPROVED' },
+          ),
+        ).rejects.toThrow('Only CEO can approve or reject cancellations');
+      }
+
+      await expect(
+        service.listCancellations({ id: 'u-ceo', category: 'CEO' } as any),
+      ).resolves.toEqual([]);
+      await expect(
+        service.listCancellations({ id: 'u-cio', category: 'CIO' } as any),
+      ).resolves.toEqual([]);
+      expect(actOnCurrentStep).not.toHaveBeenCalled();
+    });
+
+    it('enforces visibility on getRequestWorkflow for owner, cross-dept manager, and assigned approver', async () => {
+      const prismaMock = {
+        leaveRequest: {
+          findUnique: vi.fn().mockResolvedValue({
+            id: 'lr-wf-1',
+            employeeId: 'emp-1',
+            employee: { userId: 'u-emp', departmentId: 'dept-prod' },
+          }),
+        },
+        workflowInstance: {
+          findFirst: vi.fn().mockResolvedValue({
+            id: 'wf-1',
+            moduleType: 'LEAVE',
+            entityId: 'lr-wf-1',
+            status: 'PENDING',
+            currentStepOrder: 1,
+            createdAt: new Date(),
+            completedAt: null,
+            steps: [
+              {
+                id: 's1',
+                stepOrder: 1,
+                stageType: 'SUPERVISOR',
+                assignedUserId: 'u-sup',
+                assignedRoleCategory: null,
+                status: 'PENDING',
+                skipReason: null,
+                actedByUserId: null,
+                actedAt: null,
+                comments: null,
+              },
+            ],
+            history: [],
+          }),
+        },
+        userDepartmentScope: {
+          findMany: vi.fn().mockResolvedValue([{ departmentId: 'dept-qual' }]),
+        },
+      } as any;
+
+      const service = new LeavesService(
+        prismaMock,
+        {} as never,
+        {} as never,
+        { startWorkflow: vi.fn(), actOnCurrentStep: vi.fn() } as never,
+      );
+
+      // Owner allowed
+      await expect(
+        service.getRequestWorkflow({ id: 'u-emp', category: 'EMPLOYEE' } as any, 'lr-wf-1'),
+      ).resolves.toMatchObject({ id: 'wf-1' });
+
+      // Unrelated employee denied
+      await expect(
+        service.getRequestWorkflow({ id: 'u-other', category: 'EMPLOYEE' } as any, 'lr-wf-1'),
+      ).rejects.toThrow(ForbiddenException);
+
+      // Cross-department manager denied
+      await expect(
+        service.getRequestWorkflow({ id: 'u-mgr-qual', category: 'MANAGER' } as any, 'lr-wf-1'),
+      ).rejects.toThrow(ForbiddenException);
+
+      // Assigned supervisor allowed
+      await expect(
+        service.getRequestWorkflow({ id: 'u-sup', category: 'SUPERVISOR' } as any, 'lr-wf-1'),
+      ).resolves.toMatchObject({ id: 'wf-1' });
+    });
+
+    it('scopes getMyPendingApprovals to assigned active steps and blocks EMPLOYEE', async () => {
+      const prismaMock = {
+        workflowStep: {
+          findMany: vi.fn().mockResolvedValue([
+            {
+              id: 's1',
+              stepOrder: 2,
+              stageType: 'PPC',
+              workflowInstance: {
+                id: 'wf-1',
+                entityId: 'lr-1',
+                status: 'PENDING',
+                currentStepOrder: 2,
+              },
+            },
+            {
+              id: 's2',
+              stepOrder: 3,
+              stageType: 'PPC',
+              workflowInstance: {
+                id: 'wf-2',
+                entityId: 'lr-2',
+                status: 'PENDING',
+                currentStepOrder: 1, // not active yet
+              },
+            },
+          ]),
+        },
+        leaveRequest: {
+          findMany: vi.fn().mockResolvedValue([
+            { id: 'lr-1', status: 'PENDING', employee: { id: 'emp-1' } },
+          ]),
+        },
+      } as any;
+
+      const service = new LeavesService(
+        prismaMock,
+        {} as never,
+        {} as never,
+        { startWorkflow: vi.fn(), actOnCurrentStep: vi.fn() } as never,
+      );
+
+      await expect(
+        service.getMyPendingApprovals({ id: 'u-emp', category: 'EMPLOYEE' } as any),
+      ).rejects.toThrow(ForbiddenException);
+
+      const res = await service.getMyPendingApprovals({ id: 'u-ppc', category: 'PPC' } as any);
+      expect(res).toHaveLength(1);
+      expect(res[0].workflowInstanceId).toBe('wf-1');
+    });
+
+    it('authorizes assigned SUPERVISOR/PPC in actOnAssignedWorkflowStep and blocks unassigned or wrong-stage actors', async () => {
+      const actOnCurrentStep = vi.fn().mockResolvedValue({ id: 'wf-1' });
+      const txMock = {
+        leaveRequest: {
+          findUnique: vi.fn().mockResolvedValue({
+            id: 'lr-1',
+            employeeId: 'emp-1',
+            status: 'PENDING',
+            employee: { userId: 'u-emp' },
+          }),
+          update: vi.fn().mockResolvedValue({ id: 'lr-1', supervisorStatus: 'APPROVED' }),
+        },
+        workflowInstance: {
+          findFirst: vi.fn().mockResolvedValue({
+            id: 'wf-1',
+            currentStepOrder: 2,
+            steps: [
+              {
+                id: 's2',
+                stepOrder: 2,
+                stageType: 'PPC',
+                assignedUserId: 'u-ppc',
+                status: 'PENDING',
+              },
+            ],
+          }),
+        },
+        auditLog: { create: vi.fn() },
+      };
+      const prismaMock = {
+        $transaction: vi.fn(async (cb: (tx: typeof txMock) => Promise<unknown>) => cb(txMock)),
+      } as any;
+
+      const service = new LeavesService(
+        prismaMock,
+        {} as never,
+        {} as never,
+        { startWorkflow: vi.fn(), actOnCurrentStep } as never,
+      );
+
+      // Unassigned user blocked
+      await expect(
+        service.actOnAssignedWorkflowStep(
+          { id: 'u-other-ppc', category: 'PPC' } as any,
+          'lr-1',
+          { decision: 'APPROVED' },
+        ),
+      ).rejects.toThrow(ForbiddenException);
+
+      // Wrong category for PPC stage blocked
+      await expect(
+        service.actOnAssignedWorkflowStep(
+          { id: 'u-ppc', category: 'SUPERVISOR' } as any,
+          'lr-1',
+          { decision: 'APPROVED' },
+        ),
+      ).rejects.toThrow(ForbiddenException);
+
+      // Assigned PPC succeeds without overwriting legacy supervisor fields
+      const ppcActor = { id: 'u-ppc', category: 'PPC' } as any;
+      await service.actOnAssignedWorkflowStep(ppcActor, 'lr-1', {
+        decision: 'APPROVED',
+        remarks: 'PPC cleared',
+      });
+      expect(actOnCurrentStep).toHaveBeenCalledWith(
+        {
+          workflowInstanceId: 'wf-1',
+          actor: ppcActor,
+          decision: 'APPROVED',
+          comments: 'PPC cleared',
+        },
+        txMock,
+      );
+      expect(txMock.leaveRequest.update).not.toHaveBeenCalled();
+    });
+
+    it('enforces exact 1:1 stage-to-category mapping and preserves legacy supervisor fields', async () => {
+      const actOnCurrentStep = vi.fn().mockResolvedValue({ id: 'wf-2' });
+      const makeService = (stageType: 'SUPERVISOR' | 'PPC' | 'DEPARTMENT_MANAGER', assignedUserId: string) => {
+        const txMock = {
+          leaveRequest: {
+            findUnique: vi.fn().mockResolvedValue({
+              id: 'lr-2',
+              employeeId: 'emp-2',
+              status: 'PENDING',
+              employee: { userId: 'u-emp' },
+            }),
+            update: vi.fn().mockResolvedValue({ id: 'lr-2', status: 'PENDING' }),
+          },
+          workflowInstance: {
+            findFirst: vi.fn().mockResolvedValue({
+              id: 'wf-2',
+              currentStepOrder: 1,
+              steps: [
+                {
+                  id: 's1',
+                  stepOrder: 1,
+                  stageType,
+                  assignedUserId,
+                  status: 'PENDING',
+                },
+              ],
+            }),
+          },
+          leaveRequestDay: { findMany: vi.fn().mockResolvedValue([]) },
+          auditLog: { create: vi.fn() },
+        };
+        const prismaMock = {
+          $transaction: vi.fn(async (cb: (tx: typeof txMock) => Promise<unknown>) => cb(txMock)),
+        } as any;
+        const service = new LeavesService(
+          prismaMock,
+          {} as never,
+          {} as never,
+          { startWorkflow: vi.fn(), actOnCurrentStep } as never,
+        );
+        return { service, txMock };
+      };
+
+      // MANAGER cannot act on SUPERVISOR or PPC stages
+      for (const stage of ['SUPERVISOR', 'PPC'] as const) {
+        const { service } = makeService(stage, 'u-mgr');
+        await expect(
+          service.actOnAssignedWorkflowStep(
+            { id: 'u-mgr', category: 'MANAGER' } as any,
+            'lr-2',
+            { decision: 'APPROVED' },
+          ),
+        ).rejects.toThrow(ForbiddenException);
+      }
+
+      // HR, CEO, CIO, EMPLOYEE cannot act on DEPARTMENT_MANAGER via assigned-step endpoint
+      for (const cat of ['HR', 'CEO', 'CIO', 'EMPLOYEE'] as const) {
+        const { service } = makeService('DEPARTMENT_MANAGER', 'u-actor');
+        await expect(
+          service.actOnAssignedWorkflowStep(
+            { id: 'u-actor', category: cat } as any,
+            'lr-2',
+            { decision: 'APPROVED' },
+          ),
+        ).rejects.toThrow(ForbiddenException);
+      }
+
+      // SUPERVISOR stage updates legacy supervisor fields
+      const supCase = makeService('SUPERVISOR', 'u-sup');
+      await supCase.service.actOnAssignedWorkflowStep(
+        { id: 'u-sup', category: 'SUPERVISOR' } as any,
+        'lr-2',
+        { decision: 'APPROVED', remarks: 'Sup ok' },
+      );
+      expect(supCase.txMock.leaveRequest.update).toHaveBeenCalledWith({
+        where: { id: 'lr-2' },
+        data: expect.objectContaining({
+          supervisorStatus: 'APPROVED',
+          supervisorReviewedById: 'u-sup',
+          supervisorRemarks: 'Sup ok',
+        }),
+      });
+
+      // PPC rejection sets LeaveRequest.status = 'REJECTED' without overwriting supervisorStatus
+      const ppcRejectCase = makeService('PPC', 'u-ppc');
+      await ppcRejectCase.service.actOnAssignedWorkflowStep(
+        { id: 'u-ppc', category: 'PPC' } as any,
+        'lr-2',
+        { decision: 'REJECTED', remarks: 'Line capacity' },
+      );
+      expect(ppcRejectCase.txMock.leaveRequest.update).toHaveBeenCalledWith({
+        where: { id: 'lr-2' },
+        data: { status: 'REJECTED' },
+      });
+    });
+
+    it('restricts MANAGER listRequests to UserDepartmentScope and fails closed when empty', async () => {
+      const findMany = vi.fn().mockResolvedValue([
+        {
+          id: 'lr-dept-1',
+          employee: {
+            id: 'emp-1',
+            employeeCode: 'E001',
+            firstName: 'A',
+            lastName: 'B',
+            user: { category: 'EMPLOYEE' },
+          },
+        },
+      ]);
+      const scopeFindMany = vi
+        .fn()
+        .mockResolvedValueOnce([{ departmentId: 'dept-prod' }, { departmentId: 'dept-qual' }])
+        .mockResolvedValueOnce([]);
+
+      const prismaMock = {
+        userDepartmentScope: { findMany: scopeFindMany },
+        leaveRequest: { findMany },
+      } as any;
+
+      const service = new LeavesService(
+        prismaMock,
+        {} as never,
+        {} as never,
+        { startWorkflow: vi.fn(), actOnCurrentStep: vi.fn() } as never,
+      );
+
+      // Manager with multiple department scopes
+      const res = await service.listRequests(
+        { id: 'u-mgr', category: 'MANAGER' } as any,
+        { status: 'PENDING' } as any,
+      );
+      expect(res).toHaveLength(1);
+      expect(findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            status: 'PENDING',
+            employeeId: undefined,
+            employee: {
+              userId: { not: 'u-mgr' },
+              departmentId: { in: ['dept-prod', 'dept-qual'] },
+            },
+          },
+        }),
+      );
+
+      // Manager with empty department scope fails closed
+      findMany.mockClear();
+      const emptyRes = await service.listRequests(
+        { id: 'u-mgr-empty', category: 'MANAGER' } as any,
+        {},
+      );
+      expect(emptyRes).toEqual([]);
+      expect(findMany).not.toHaveBeenCalled();
+
+      // HR / CEO / CIO / SUPERVISOR / PPC do not use UserDepartmentScope filter
+      for (const cat of ['HR', 'CEO', 'CIO', 'SUPERVISOR', 'PPC'] as const) {
+        scopeFindMany.mockClear();
+        await service.listRequests({ id: `u-${cat}`, category: cat } as any, {});
+        expect(scopeFindMany).not.toHaveBeenCalled();
+      }
     });
   });
 });

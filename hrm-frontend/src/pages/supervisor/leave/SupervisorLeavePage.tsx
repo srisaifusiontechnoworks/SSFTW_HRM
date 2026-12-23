@@ -1,14 +1,17 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { Calendar, CheckCircle2, XCircle } from 'lucide-react';
+import { Calendar } from 'lucide-react';
 import { extractApiErrorMessage } from '../../../api/client';
 import {
   leavesApi,
+  type AssignedPendingApprovalItem,
   type HalfDaySession,
   type LeaveRequestRecord,
 } from '../../../api/leaves';
 import { LeaveStatsSection } from '../../../components/leaves/LeaveStatsSection';
 import { EnterpriseCard } from '../../../components/ui/Card';
 import { StatusBadge } from '../../../components/ui/StatusBadge';
+import { AssignedLeaveApprovalQueue } from '../../../components/workflow/AssignedLeaveApprovalQueue';
+import { LeaveWorkflowHistoryModal } from '../../../components/workflow/LeaveWorkflowHistoryModal';
 import { useLeaveMyData } from '../../../hooks/useLeaveMyData';
 import { useI18n } from '../../../i18n/I18nContext';
 
@@ -47,7 +50,9 @@ export function SupervisorLeavePage() {
     useState<LeaveRequestRecord | null>(null);
   const [cancelReason, setCancelReason] = useState('');
 
-  const [teamRequests, setTeamRequests] = useState<LeaveRequestRecord[]>([]);
+  const [teamRequests, setTeamRequests] = useState<
+    AssignedPendingApprovalItem[]
+  >([]);
   const [teamLoading, setTeamLoading] = useState(false);
   const [teamSubmitting, setTeamSubmitting] = useState(false);
   const [teamMessage, setTeamMessage] = useState<string | null>(null);
@@ -57,6 +62,9 @@ export function SupervisorLeavePage() {
     req: LeaveRequestRecord;
     decision: 'APPROVED' | 'REJECTED';
   } | null>(null);
+  const [workflowRequestId, setWorkflowRequestId] = useState<string | null>(
+    null,
+  );
   const [reviewRemarks, setReviewRemarks] = useState('');
 
   const loadTeamRequests = useCallback(async () => {
@@ -64,7 +72,7 @@ export function SupervisorLeavePage() {
     setTeamLoading(true);
     setTeamError(null);
     try {
-      const res = await leavesApi.listRequests();
+      const res = await leavesApi.getMyPendingApprovals();
       setTeamRequests(res.data);
     } catch (err: unknown) {
       setTeamError(extractApiErrorMessage(err, t('app.error')));
@@ -402,81 +410,20 @@ export function SupervisorLeavePage() {
       )}
 
       {tab === 'approvals' && (
-        <EnterpriseCard>
-          <h2 className="mb-4 text-lg font-semibold text-[#142D4E]">
-            Assigned Team Leave Requests ({teamRequests.length})
-          </h2>
-          {teamLoading ? (
-            <p className="text-base text-[#64748B]">{t('app.loading')}</p>
-          ) : teamRequests.length === 0 ? (
-            <p className="text-base text-[#64748B]">{t('app.noData')}</p>
-          ) : (
-            <div className="space-y-3">
-              {teamRequests.map((r) => (
-                <div
-                  key={r.id}
-                  className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[#E5EAF1] p-4"
-                >
-                  <div>
-                    <p className="text-base font-semibold text-[#172B45]">
-                      {r.employee?.firstName} {r.employee?.lastName} –{' '}
-                      {r.employee?.employeeCode}
-                    </p>
-                    <p className="text-sm text-[#64748B]">
-                      {r.startDate.slice(0, 10)} → {r.endDate.slice(0, 10)} ·{' '}
-                      {[
-                        Number(r.clDays) > 0
-                          ? `CL – ${Number(r.clDays)} ${Number(r.clDays) === 1 ? 'day' : 'days'}`
-                          : null,
-                        Number(r.lopDays) > 0
-                          ? `LOP – ${Number(r.lopDays)} ${Number(r.lopDays) === 1 ? 'day' : 'days'}`
-                          : null,
-                      ]
-                        .filter(Boolean)
-                        .join(' | ')}
-                      {r.isHalfDay ? ` · ${r.halfDaySession}` : ''}
-                    </p>
-                    {r.reason && (
-                      <p className="mt-1 text-sm text-[#64748B]">
-                        Reason: &quot;{r.reason}&quot;
-                      </p>
-                    )}
-                    <div className="mt-2 flex flex-wrap gap-2">
-                      <StatusBadge status={r.status} />
-                      <StatusBadge status={r.supervisorStatus} />
-                    </div>
-                  </div>
-                  {r.supervisorStatus === 'PENDING' && r.status === 'PENDING' && (
-                    <div className="flex gap-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setReviewModal({ req: r, decision: 'APPROVED' });
-                          setReviewRemarks('');
-                        }}
-                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#27996B] px-4 py-2 text-sm font-semibold text-white hover:bg-[#1F7C56]"
-                      >
-                        <CheckCircle2 className="h-4 w-4" />
-                        Approve
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setReviewModal({ req: r, decision: 'REJECTED' });
-                          setReviewRemarks('');
-                        }}
-                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#DC2626] px-4 py-2 text-sm font-semibold text-white hover:bg-[#B91C1C]"
-                      >
-                        <XCircle className="h-4 w-4" />
-                        Reject
-                      </button>
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-        </EnterpriseCard>
+        <AssignedLeaveApprovalQueue
+          title={`Assigned Supervisor Leave Approvals (${teamRequests.length})`}
+          emptyMessage={t('app.noData')}
+          expectedStage="SUPERVISOR"
+          items={teamRequests}
+          loading={teamLoading}
+          error={teamError}
+          onRetry={() => void loadTeamRequests()}
+          onViewTimeline={(id) => setWorkflowRequestId(id)}
+          onActionSuccess={(msg) => {
+            setTeamMessage(msg);
+            void loadTeamRequests();
+          }}
+        />
       )}
 
       {cancelModalReq && (
@@ -574,6 +521,10 @@ export function SupervisorLeavePage() {
           </div>
         </div>
       )}
+      <LeaveWorkflowHistoryModal
+        leaveRequestId={workflowRequestId}
+        onClose={() => setWorkflowRequestId(null)}
+      />
     </div>
   );
 }

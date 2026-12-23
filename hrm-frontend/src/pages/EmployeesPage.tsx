@@ -30,7 +30,7 @@ function getApiErrorMessage(err: unknown, fallback: string): string {
 }
 
 export function EmployeesPage() {
-  const { token, user, hasPermission } = useAuth();
+  const { token, user, isLoading: authLoading, hasPermission } = useAuth();
   const canManage = hasPermission('employee:manage');
   const canRead = hasPermission('employee:read');
 
@@ -114,6 +114,12 @@ export function EmployeesPage() {
           Go to Sign In
         </Link>
       </div>
+    );
+  }
+
+  if (authLoading) {
+    return (
+      <div className="py-8 text-center text-sm text-zinc-500">Loading…</div>
     );
   }
 

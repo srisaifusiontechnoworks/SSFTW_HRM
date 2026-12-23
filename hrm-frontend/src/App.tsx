@@ -1,7 +1,8 @@
 import { BrowserRouter, Navigate, Outlet, Route, Routes } from 'react-router-dom';
 import { AppLayout } from './components/layout/AppLayout';
 import { EmployeeLayout } from './components/layout/EmployeeLayout';
-import { SupervisorLayout } from './components/layout/SupervisorLayout';
+import { ManagerLayout } from './components/layout/ManagerLayout';
+import { ProductionOpsLayout } from './components/layout/ProductionOpsLayout';
 import { NAV_ITEMS } from './components/layout/Sidebar';
 import { AuthProvider } from './context/AuthContext';
 import { I18nProvider } from './i18n/I18nContext';
@@ -65,8 +66,25 @@ export function App() {
             <Route path="documents" element={<EmployeeDocumentsPage />} />
             <Route path="settings" element={<EmployeeSettingsPage />} />
           </Route>
-          <Route path="/supervisor" element={<SupervisorLayout />}>
+          <Route path="/manager" element={<ManagerLayout />}>
+            <Route index element={<Navigate to="/manager/dashboard" replace />} />
+            <Route path="dashboard" element={<SupervisorDashboardPage />} />
+            <Route path="team" element={<SupervisorTeamPage />} />
+            <Route path="team/:id" element={<EmployeeProfilePage />} />
+            <Route path="attendance" element={<SupervisorAttendancePage />} />
+            <Route
+              path="shifts"
+              element={<ModulePlaceholderPage title="Shift Management" owner="Developer 2" />}
+            />
+            <Route
+              path="overtime"
+              element={<ModulePlaceholderPage title="Overtime" owner="Developer 2" />}
+            />
+            <Route path="settings" element={<EmployeeSettingsPage />} />
+          </Route>
+          <Route path="/supervisor" element={<ProductionOpsLayout />}>
             <Route index element={<Navigate to="/supervisor/dashboard" replace />} />
+            <Route path="leave" element={<LeaveRoleDispatcher />} />
             <Route path="dashboard" element={<SupervisorDashboardPage />} />
             <Route path="team" element={<SupervisorTeamPage />} />
             <Route path="team/:id" element={<EmployeeProfilePage />} />
@@ -90,7 +108,7 @@ export function App() {
             <Route path="/" element={<DashboardPage />} />
             <Route
               element={
-                <RoleRoute allowedCategories={['HR', 'CEO']}>
+                <RoleRoute allowedCategories={['HR', 'CEO', 'CIO']}>
                   <Outlet />
                 </RoleRoute>
               }
@@ -108,9 +126,12 @@ export function App() {
                 <RoleRoute
                   allowedCategories={[
                     'EMPLOYEE',
-                    'PRODUCTION_MANAGER',
+                    'MANAGER',
+                    'PPC',
+                    'SUPERVISOR',
                     'HR',
                     'CEO',
+                    'CIO',
                   ]}
                 >
                   <LeaveRoleDispatcher />

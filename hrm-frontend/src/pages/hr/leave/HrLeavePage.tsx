@@ -9,6 +9,7 @@ import {
 import { LeaveStatsSection } from '../../../components/leaves/LeaveStatsSection';
 import { EnterpriseCard } from '../../../components/ui/Card';
 import { StatusBadge } from '../../../components/ui/StatusBadge';
+import { LeaveWorkflowHistoryModal } from '../../../components/workflow/LeaveWorkflowHistoryModal';
 import { useLeaveMyData } from '../../../hooks/useLeaveMyData';
 import { useI18n } from '../../../i18n/I18nContext';
 
@@ -55,6 +56,7 @@ export function HrLeavePage() {
   const [cancelReason, setCancelReason] = useState('');
 
   const [teamRequests, setTeamRequests] = useState<LeaveRequestRecord[]>([]);
+  const [hrPendingIds, setHrPendingIds] = useState<Set<string>>(new Set());
   const [hrLoading, setHrLoading] = useState(false);
   const [hrSubmitting, setHrSubmitting] = useState(false);
   const [hrMessage, setHrMessage] = useState<string | null>(null);
@@ -65,6 +67,9 @@ export function HrLeavePage() {
     mode: 'hr' | 'exception';
     decision: 'APPROVED' | 'REJECTED';
   } | null>(null);
+  const [workflowRequestId, setWorkflowRequestId] = useState<string | null>(
+    null,
+  );
   const [reviewRemarks, setReviewRemarks] = useState('');
 
   const [adminEmployees, setAdminEmployees] = useState<AdminEmployeeOption[]>(
@@ -87,8 +92,14 @@ export function HrLeavePage() {
     setHrLoading(true);
     setHrError(null);
     try {
-      const reqRes = await leavesApi.listRequests();
+      const [reqRes, pendingRes] = await Promise.all([
+        leavesApi.listRequests(),
+        leavesApi.getMyPendingApprovals(),
+      ]);
       setTeamRequests(reqRes.data);
+      setHrPendingIds(
+        new Set(pendingRes.data.map((item) => item.leaveRequest.id)),
+      );
     } catch (err: unknown) {
       setHrError(extractApiErrorMessage(err, t('app.error')));
     } finally {
@@ -249,16 +260,15 @@ export function HrLeavePage() {
   const hrExceptionList = teamRequests.filter(
     (r) =>
       r.status === 'PENDING' &&
-      r.employee?.category === 'PRODUCTION_MANAGER' &&
+      r.employee?.category === 'MANAGER' &&
       r.requiresHrException === true &&
       r.exceptionStatus === 'PENDING',
   );
   const hrEmployeeReviewList = teamRequests.filter(
     (r) =>
       r.status === 'PENDING' &&
-      r.employee?.category === 'EMPLOYEE' &&
-      r.supervisorStatus === 'APPROVED' &&
-      r.hrStatus === 'PENDING',
+      hrPendingIds.has(r.id) &&
+      !hrExceptionList.some((x) => x.id === r.id),
   );
   const hrHistoryList = teamRequests.filter(
     (r) =>
@@ -559,6 +569,13 @@ export function HrLeavePage() {
                       </p>
                     </div>
                     <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setWorkflowRequestId(r.id)}
+                        className="inline-flex min-h-[44px] items-center rounded-xl border border-[#E5EAF1] bg-white px-3.5 py-2 text-sm font-semibold text-[#172B45] hover:bg-slate-50"
+                      >
+                        Timeline
+                      </button>
                       <button
                         type="button"
                         onClick={() => {
@@ -943,6 +960,10 @@ export function HrLeavePage() {
           </div>
         </div>
       )}
+      <LeaveWorkflowHistoryModal
+        leaveRequestId={workflowRequestId}
+        onClose={() => setWorkflowRequestId(null)}
+      />
     </div>
   );
 }

@@ -11,7 +11,14 @@ export interface AuthUser {
   id: string;
   username: string;
   email: string | null;
-  category: 'CEO' | 'HR' | 'PRODUCTION_MANAGER' | 'SUPERVISOR' | 'EMPLOYEE';
+  category:
+    | 'CEO'
+    | 'CIO'
+    | 'HR'
+    | 'MANAGER'
+    | 'PPC'
+    | 'SUPERVISOR'
+    | 'EMPLOYEE';
   status: string;
   mustChangePassword: boolean;
   roles: string[];
@@ -47,7 +54,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     let cancelled = false;
     setIsLoading(true);
     apiClient
-      .get<AuthUser>('/auth/me')
+      .get<AuthUser>('/auth/me', {
+        headers: { 'Cache-Control': 'no-cache', Pragma: 'no-cache' },
+      })
       .then((res) => {
         if (!cancelled) setUser(res.data);
       })

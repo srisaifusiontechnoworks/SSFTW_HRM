@@ -6,7 +6,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
-import type { AuthenticatedUser } from '../auth/auth.types.js';
+import { type AuthenticatedUser, isTopExecutive } from '../auth/auth.types.js';
 import type { RegularizeAbsenceDto } from './dto/regularize-absence.dto.js';
 import { LeaveBalanceService } from './leave-balance.service.js';
 
@@ -202,7 +202,7 @@ export class LeaveRegularizationService {
   }
 
   async listUnauthorizedAbsences(user: AuthenticatedUser, employeeId?: string) {
-    if (user.category !== 'HR' && user.category !== 'CEO') {
+    if (user.category !== 'HR' && !isTopExecutive(user)) {
       throw new ForbiddenException(
         'Only HR or CEO can view unauthorized absence records',
       );

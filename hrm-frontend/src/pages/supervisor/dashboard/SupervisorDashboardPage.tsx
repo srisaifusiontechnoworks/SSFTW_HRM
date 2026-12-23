@@ -23,6 +23,12 @@ export function SupervisorDashboardPage() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (!user) return;
+    if (user.category !== 'MANAGER') {
+      setLoading(false);
+      setError(null);
+      return;
+    }
     const today = new Date().toISOString().slice(0, 10);
     setLoading(true);
     setError(null);
