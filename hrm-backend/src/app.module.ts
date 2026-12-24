@@ -12,6 +12,8 @@ import { LeavesModule } from './leaves/leaves.module.js';
 import { NotificationsModule } from './notifications/notifications.module.js';
 import { OvertimeModule } from './overtime/overtime.module.js';
 import { AdvanceModule } from './advance/advance.module.js';
+import { BiometricModule } from './biometric/biometric.module.js';
+import { PayrollModule } from './payroll/payroll.module.js';
 import { PrismaModule } from './prisma/prisma.module.js';
 import { WorkflowModule } from './workflow/workflow.module.js';
 
@@ -28,6 +30,8 @@ import { WorkflowModule } from './workflow/workflow.module.js';
     NotificationsModule,
     OvertimeModule,
     AdvanceModule,
+    BiometricModule,
+    PayrollModule,
     WorkflowModule,
   ],
   controllers: [AppController],

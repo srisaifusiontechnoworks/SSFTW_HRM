@@ -141,7 +141,7 @@ describe('provisionUat (mocked Prisma)', () => {
     expect(tx.user.create).not.toHaveBeenCalled();
     expect(tx.user.update).not.toHaveBeenCalled();
     expect(tx.leaveBalance.upsert).toHaveBeenCalledTimes(10);
-    expect(tx.permission.upsert).toHaveBeenCalledTimes(15);
+    expect(tx.permission.upsert).toHaveBeenCalledTimes(45);
     expect(tx.userPermission.upsert).toHaveBeenCalledTimes(94);
 
     const grantedByUser: Record<string, string[]> = {};

@@ -10,26 +10,31 @@ import {
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import type { AuthenticatedUser } from '../auth/auth.types.js';
 import { CurrentUser } from '../auth/decorators/current-user.decorator.js';
+import { Permissions } from '../auth/decorators/permissions.decorator.js';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
+import { PermissionsGuard } from '../auth/guards/permissions.guard.js';
 import { AdvanceService } from './advance.service.js';
 
 @ApiTags('advance')
 @ApiBearerAuth()
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, PermissionsGuard)
 @Controller('advance')
 export class AdvanceController {
   constructor(private readonly advanceService: AdvanceService) {}
 
+  @Permissions('advance:salary_component_read')
   @Get('salary-components')
   getSalaryComponents(@CurrentUser() user: AuthenticatedUser) {
     return this.advanceService.getSalaryComponents(user);
   }
 
+  @Permissions('advance:read')
   @Get('policies')
   listPolicies() {
     return this.advanceService.listPolicies();
   }
 
+  @Permissions('advance:policy_manage')
   @Post('policies')
   createPolicy(
     @CurrentUser() user: AuthenticatedUser,
@@ -46,6 +51,7 @@ export class AdvanceController {
     return this.advanceService.createPolicy(user, body);
   }
 
+  @Permissions('advance:approve_executive')
   @Patch('policies/:id/review')
   reviewPolicy(
     @CurrentUser() user: AuthenticatedUser,
@@ -56,11 +62,13 @@ export class AdvanceController {
     return this.advanceService.reviewPolicy(user, id, body);
   }
 
+  @Permissions('advance:self_read')
   @Get('requests')
   listRequests(@CurrentUser() user: AuthenticatedUser) {
     return this.advanceService.listRequests(user);
   }
 
+  @Permissions('advance:self_apply')
   @Post('requests')
   applyAdvance(
     @CurrentUser() user: AuthenticatedUser,
@@ -75,6 +83,7 @@ export class AdvanceController {
     return this.advanceService.applyAdvance(user, body);
   }
 
+  @Permissions('workflow:act_assigned')
   @Patch('requests/:id/review')
   reviewRequest(
     @CurrentUser() user: AuthenticatedUser,
@@ -90,6 +99,7 @@ export class AdvanceController {
     return this.advanceService.reviewRequest(user, id, body);
   }
 
+  @Permissions('advance:disburse')
   @Post('requests/:id/disburse')
   disburseRequest(
     @CurrentUser() user: AuthenticatedUser,
@@ -99,6 +109,7 @@ export class AdvanceController {
     return this.advanceService.disburseRequest(user, id, body);
   }
 
+  @Permissions('advance:repayment_manage')
   @Post('requests/:id/repayments')
   recordRepayment(
     @CurrentUser() user: AuthenticatedUser,
@@ -119,6 +130,7 @@ export class AdvanceController {
     return this.advanceService.recordRepayment(user, id, body);
   }
 
+  @Permissions('advance:financial_read')
   @Get('requests/:id/financial-context')
   getRequestFinancialContext(
     @CurrentUser() user: AuthenticatedUser,
@@ -127,11 +139,13 @@ export class AdvanceController {
     return this.advanceService.getRequestFinancialContext(user, id);
   }
 
+  @Permissions('advance:executive_read')
   @Get('executive-summary')
   getExecutiveSummary(@CurrentUser() user: AuthenticatedUser) {
     return this.advanceService.getExecutiveSummary(user);
   }
 
+  @Permissions('advance:repayment_reverse')
   @Post('repayments/:repaymentId/reverse')
   reverseRepayment(
     @CurrentUser() user: AuthenticatedUser,

@@ -332,4 +332,274 @@ describe('AdvanceService & EarnedSalaryCalculator', () => {
       data: { collectedAmount: 0, remainingAmount: 5000, status: 'PENDING' },
     });
   });
+
+  describe('AdvanceService Authorization (Central RBAC)', () => {
+    const makeEvalService = (grantedCodes: string[]) => ({
+      hasAllPermissions: vi.fn(async (_userId: string, required: string[]) =>
+        required.every((code) => grantedCodes.includes(code)),
+      ),
+    });
+
+    it('listRequests restricts EMPLOYEE to own records and requires advance:read for HR/CEO/CIO company-wide access', async () => {
+      const findMany = vi.fn().mockResolvedValue([]);
+      const prismaMock = { advanceRequest: { findMany } } as any;
+
+      // Employee with advance:self_read -> own records only
+      const empSvc = new AdvanceService(
+        prismaMock,
+        undefined,
+        makeEvalService(['advance:self_read']) as any,
+      );
+      await empSvc.listRequests({ id: 'u-emp', category: 'EMPLOYEE' } as any);
+      expect(findMany).toHaveBeenLastCalledWith(
+        expect.objectContaining({ where: { requesterUserId: 'u-emp' } }),
+      );
+
+      // HR with advance:read -> company-wide
+      const hrAllowedSvc = new AdvanceService(
+        prismaMock,
+        undefined,
+        makeEvalService(['advance:self_read', 'advance:read']) as any,
+      );
+      await hrAllowedSvc.listRequests({ id: 'u-hr', category: 'HR' } as any);
+      expect(findMany).toHaveBeenLastCalledWith(
+        expect.not.objectContaining({ where: expect.anything() }),
+      );
+
+      // HR without advance:read (or explicit deny) -> restricted to own records
+      const hrDeniedSvc = new AdvanceService(
+        prismaMock,
+        undefined,
+        makeEvalService(['advance:self_read']) as any,
+      );
+      await hrDeniedSvc.listRequests({ id: 'u-hr', category: 'HR' } as any);
+      expect(findMany).toHaveBeenLastCalledWith(
+        expect.objectContaining({ where: { requesterUserId: 'u-hr' } }),
+      );
+
+      // CEO & CIO with advance:read -> company-wide; without -> own records only
+      for (const cat of ['CEO', 'CIO'] as const) {
+        const execAllowed = new AdvanceService(
+          prismaMock,
+          undefined,
+          makeEvalService(['advance:read']) as any,
+        );
+        await execAllowed.listRequests({ id: `u-${cat}`, category: cat } as any);
+        expect(findMany).toHaveBeenLastCalledWith(
+          expect.not.objectContaining({ where: expect.anything() }),
+        );
+
+        const execDenied = new AdvanceService(
+          prismaMock,
+          undefined,
+          makeEvalService([]) as any,
+        );
+        await execDenied.listRequests({ id: `u-${cat}`, category: cat } as any);
+        expect(findMany).toHaveBeenLastCalledWith(
+          expect.objectContaining({ where: { requesterUserId: `u-${cat}` } }),
+        );
+      }
+    });
+
+    it('reviewRequest enforces advance:review_hr for HR, advance:approve_executive for CEO/CIO, and prevents self-review', async () => {
+      const actOnCurrentStep = vi.fn().mockResolvedValue({ instanceCompleted: false });
+      const reqUpdate = vi.fn().mockResolvedValue({ id: 'adv-1', status: 'PENDING_APPROVAL' });
+      const prismaMock = {
+        advanceRequest: {
+          findUnique: vi.fn().mockResolvedValue({
+            id: 'adv-1',
+            status: 'PENDING_APPROVAL',
+            requesterUserId: 'u-emp',
+            requestedAmount: 5000,
+            eligibleAmount: 10000,
+            workflowInstanceId: 'wf-1',
+          }),
+          update: reqUpdate,
+        },
+        workflowInstance: {
+          findFirst: vi.fn().mockResolvedValue({ id: 'wf-1' }),
+        },
+        $transaction: vi.fn(async (cb: any) => cb(prismaMock)),
+      } as any;
+
+      // HR without advance:review_hr -> denied without mutating workflow
+      const hrDenied = new AdvanceService(
+        prismaMock,
+        { actOnCurrentStep } as any,
+        makeEvalService(['workflow:act_assigned']) as any,
+      );
+      await expect(
+        hrDenied.reviewRequest({ id: 'u-hr', category: 'HR' } as any, 'adv-1', {
+          decision: 'APPROVED',
+        }),
+      ).rejects.toThrow('Insufficient permissions');
+      expect(actOnCurrentStep).not.toHaveBeenCalled();
+      expect(reqUpdate).not.toHaveBeenCalled();
+
+      // HR with advance:review_hr (no advance:approve_executive needed) -> allowed
+      const hrAllowed = new AdvanceService(
+        prismaMock,
+        { actOnCurrentStep } as any,
+        makeEvalService(['workflow:act_assigned', 'advance:review_hr']) as any,
+      );
+      await hrAllowed.reviewRequest({ id: 'u-hr', category: 'HR' } as any, 'adv-1', {
+        decision: 'APPROVED',
+      });
+      expect(actOnCurrentStep).toHaveBeenCalledTimes(1);
+
+      // CEO without advance:approve_executive -> denied without mutating workflow
+      actOnCurrentStep.mockClear();
+      const ceoDenied = new AdvanceService(
+        prismaMock,
+        { actOnCurrentStep } as any,
+        makeEvalService(['workflow:act_assigned', 'advance:review_hr']) as any,
+      );
+      await expect(
+        ceoDenied.reviewRequest({ id: 'u-ceo', category: 'CEO' } as any, 'adv-1', {
+          decision: 'APPROVED',
+        }),
+      ).rejects.toThrow('Insufficient permissions');
+      expect(actOnCurrentStep).not.toHaveBeenCalled();
+
+      // CIO with advance:approve_executive (no advance:review_hr needed) -> allowed
+      const cioAllowed = new AdvanceService(
+        prismaMock,
+        { actOnCurrentStep } as any,
+        makeEvalService(['workflow:act_assigned', 'advance:approve_executive']) as any,
+      );
+      await cioAllowed.reviewRequest({ id: 'u-cio', category: 'CIO' } as any, 'adv-1', {
+        decision: 'APPROVED',
+      });
+      expect(actOnCurrentStep).toHaveBeenCalledTimes(1);
+
+      // Self-review -> denied even with permission
+      await expect(
+        hrAllowed.reviewRequest({ id: 'u-emp', category: 'HR' } as any, 'adv-1', {
+          decision: 'APPROVED',
+        }),
+      ).rejects.toThrow('Cannot review your own advance request');
+    });
+
+    it('rejects wrong workflow stage and unauthorized assignee without mutating advance request', async () => {
+      const reqUpdate = vi.fn();
+      const prismaMock = {
+        advanceRequest: {
+          findUnique: vi.fn().mockResolvedValue({
+            id: 'adv-1',
+            status: 'PENDING_APPROVAL',
+            requesterUserId: 'u-emp',
+            requestedAmount: 5000,
+            eligibleAmount: 10000,
+          }),
+          update: reqUpdate,
+        },
+        workflowInstance: {
+          findFirst: vi.fn().mockResolvedValue({ id: 'wf-1' }),
+        },
+        $transaction: vi.fn(async (cb: any) => cb(prismaMock)),
+      } as any;
+
+      const wrongStageWf = {
+        actOnCurrentStep: vi
+          .fn()
+          .mockRejectedValue(new Error('Active workflow stage is HR, not EXECUTIVE')),
+      };
+      const ceoWrongStage = new AdvanceService(
+        prismaMock,
+        wrongStageWf as any,
+        makeEvalService(['workflow:act_assigned', 'advance:approve_executive']) as any,
+      );
+      await expect(
+        ceoWrongStage.reviewRequest({ id: 'u-ceo', category: 'CEO' } as any, 'adv-1', {
+          decision: 'APPROVED',
+        }),
+      ).rejects.toThrow('Active workflow stage is HR, not EXECUTIVE');
+      expect(reqUpdate).not.toHaveBeenCalled();
+
+      const unauthorizedAssigneeWf = {
+        actOnCurrentStep: vi
+          .fn()
+          .mockRejectedValue(new Error('User is not the authorized assignee for this step')),
+      };
+      const hrWrongAssignee = new AdvanceService(
+        prismaMock,
+        unauthorizedAssigneeWf as any,
+        makeEvalService(['workflow:act_assigned', 'advance:review_hr']) as any,
+      );
+      await expect(
+        hrWrongAssignee.reviewRequest({ id: 'u-hr-other', category: 'HR' } as any, 'adv-1', {
+          decision: 'APPROVED',
+        }),
+      ).rejects.toThrow('User is not the authorized assignee for this step');
+      expect(reqUpdate).not.toHaveBeenCalled();
+    });
+
+    it('enforces explicit UserPermission.granted=false deny precedence over inherited role grants', async () => {
+      const makePrecedenceEval = (roleGrants: string[], explicitDenies: string[]) => ({
+        hasAllPermissions: vi.fn(async (_userId: string, required: string[]) =>
+          required.every(
+            (code) => !explicitDenies.includes(code) && roleGrants.includes(code),
+          ),
+        ),
+      });
+
+      const findMany = vi.fn().mockResolvedValue([]);
+      const actOnCurrentStep = vi.fn();
+      const reqUpdate = vi.fn();
+      const prismaMock = {
+        advanceRequest: {
+          findMany,
+          findUnique: vi.fn().mockResolvedValue({
+            id: 'adv-1',
+            status: 'PENDING_APPROVAL',
+            requesterUserId: 'u-emp',
+          }),
+          update: reqUpdate,
+        },
+        $transaction: vi.fn(async (cb: any) => cb(prismaMock)),
+      } as any;
+
+      // Explicit deny on advance:read prevents company-wide listing despite role grant
+      const hrDeniedRead = new AdvanceService(
+        prismaMock,
+        undefined,
+        makePrecedenceEval(['advance:self_read', 'advance:read'], ['advance:read']) as any,
+      );
+      await hrDeniedRead.listRequests({ id: 'u-hr', category: 'HR' } as any);
+      expect(findMany).toHaveBeenLastCalledWith(
+        expect.objectContaining({ where: { requesterUserId: 'u-hr' } }),
+      );
+
+      // Explicit deny on advance:review_hr blocks HR review despite role grant
+      const hrDeniedReview = new AdvanceService(
+        prismaMock,
+        { actOnCurrentStep } as any,
+        makePrecedenceEval(['workflow:act_assigned', 'advance:review_hr'], ['advance:review_hr']) as any,
+      );
+      await expect(
+        hrDeniedReview.reviewRequest({ id: 'u-hr', category: 'HR' } as any, 'adv-1', {
+          decision: 'APPROVED',
+        }),
+      ).rejects.toThrow('Insufficient permissions');
+      expect(actOnCurrentStep).not.toHaveBeenCalled();
+      expect(reqUpdate).not.toHaveBeenCalled();
+
+      // Explicit deny on advance:approve_executive blocks CEO/CIO review despite role grant
+      const ceoDeniedReview = new AdvanceService(
+        prismaMock,
+        { actOnCurrentStep } as any,
+        makePrecedenceEval(
+          ['workflow:act_assigned', 'advance:approve_executive'],
+          ['advance:approve_executive'],
+        ) as any,
+      );
+      await expect(
+        ceoDeniedReview.reviewRequest({ id: 'u-ceo', category: 'CEO' } as any, 'adv-1', {
+          decision: 'APPROVED',
+        }),
+      ).rejects.toThrow('Insufficient permissions');
+      expect(actOnCurrentStep).not.toHaveBeenCalled();
+      expect(reqUpdate).not.toHaveBeenCalled();
+    });
+  });
 });

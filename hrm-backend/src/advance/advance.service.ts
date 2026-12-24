@@ -7,6 +7,7 @@ import {
   Optional,
 } from '@nestjs/common';
 import { type AuthenticatedUser, isTopExecutive } from '../auth/auth.types.js';
+import { PermissionEvaluationService } from '../auth/services/permission-evaluation.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { WorkflowService } from '../workflow/workflow.service.js';
 import { calculateEarnedSalary } from './earned-salary-calculator.js';
@@ -16,6 +17,8 @@ export class AdvanceService {
   constructor(
     private readonly prisma: PrismaService,
     @Optional() private readonly workflowService?: WorkflowService,
+    @Optional()
+    private readonly permissionEvaluationService?: PermissionEvaluationService,
   ) {}
 
   async getSalaryComponents(user?: AuthenticatedUser): Promise<
@@ -268,7 +271,15 @@ export class AdvanceService {
   }
 
   async listRequests(user: AuthenticatedUser) {
-    if (user.category === 'HR' || isTopExecutive(user)) {
+    let canReadAll = user.category === 'HR' || isTopExecutive(user);
+    if (canReadAll && this.permissionEvaluationService) {
+      canReadAll = await this.permissionEvaluationService.hasAllPermissions(
+        user.id,
+        ['advance:read'],
+      );
+    }
+
+    if (canReadAll) {
       const reqs = await this.prisma.advanceRequest.findMany({
         include: { policy: true, repayments: true },
         orderBy: { createdAt: 'desc' },
@@ -311,6 +322,18 @@ export class AdvanceService {
   ) {
     if (user.category !== 'HR' && !isTopExecutive(user)) {
       throw new ForbiddenException('Only HR, CEO, or CIO can review advances');
+    }
+    if (this.permissionEvaluationService) {
+      const requiredPerm = isTopExecutive(user)
+        ? 'advance:approve_executive'
+        : 'advance:review_hr';
+      const allowed = await this.permissionEvaluationService.hasAllPermissions(
+        user.id,
+        [requiredPerm],
+      );
+      if (!allowed) {
+        throw new ForbiddenException('Insufficient permissions');
+      }
     }
     const req = await this.prisma.advanceRequest.findUnique({ where: { id } });
     if (!req) throw new NotFoundException('Advance request not found');

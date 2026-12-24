@@ -217,6 +217,19 @@ export class EmployeesService {
         },
       });
 
+      const defaultRole = await tx.role?.findUnique?.({
+        where: { code: UserCategory.EMPLOYEE },
+        select: { id: true },
+      });
+      if (defaultRole) {
+        await tx.userRole.create({
+          data: {
+            userId: user.id,
+            roleId: defaultRole.id,
+          },
+        });
+      }
+
       const employee = await tx.employee.create({
         data: {
           employeeCode,
