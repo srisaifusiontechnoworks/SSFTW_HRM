@@ -20,6 +20,7 @@ import {
   fetchDepartments,
   fetchDesignations,
 } from '../api/employees';
+import { fetchSystemRoles, type SystemRoleOption } from '../api/users';
 import { useAuth } from '../context/AuthContext';
 
 export function CreateEmployeePage() {
@@ -57,7 +58,15 @@ export function CreateEmployeePage() {
 
   const [departments, setDepartments] = useState<Department[]>([]);
   const [designations, setDesignations] = useState<Designation[]>([]);
+  const [roles, setRoles] = useState<SystemRoleOption[]>([]);
+  const [roleCode, setRoleCode] = useState('EMPLOYEE_SELF_SERVICE');
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    fetchSystemRoles()
+      .then((list) => setRoles(list))
+      .catch(() => {});
+  }, []);
   const [error, setError] = useState<string | null>(null);
   const [copiedPwd, setCopiedPwd] = useState(false);
 
@@ -172,6 +181,7 @@ export function CreateEmployeePage() {
         emergencyContactPhone: emergencyContactPhone.trim() || undefined,
         employmentType,
         employmentStatus,
+        roleCode,
         guardians: guardians.length > 0 ? guardians : undefined,
       });
 
@@ -592,21 +602,37 @@ export function CreateEmployeePage() {
           )}
         </section>
 
-        {/* Section 5: Account Information */}
-        <section className="rounded-lg border border-zinc-200 bg-zinc-50 p-5 text-xs text-zinc-700">
-          <h3 className="mb-2 text-sm font-semibold uppercase tracking-wider text-zinc-800">
-            5. Account Information (System-Provisioned)
+        {/* Section 5: Account Information & System Role */}
+        <section className="rounded-lg border border-zinc-200 bg-zinc-50 p-5 text-xs text-zinc-700 space-y-3">
+          <h3 className="text-sm font-semibold uppercase tracking-wider text-zinc-800">
+            5. Account Information & System Role
           </h3>
+          <div>
+            <label className="block text-xs font-medium text-zinc-700 mb-1">
+              System Role (determines RBAC permissions)
+            </label>
+            <select
+              value={roleCode}
+              onChange={(e) => setRoleCode(e.target.value)}
+              className="w-full max-w-md rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900"
+            >
+              {roles.length === 0 ? (
+                <option value="EMPLOYEE_SELF_SERVICE">Employee Self-Service</option>
+              ) : (
+                roles.map((r) => (
+                  <option key={r.id} value={r.code}>
+                    {r.name} ({r.code})
+                  </option>
+                ))
+              )}
+            </select>
+          </div>
           <ul className="list-disc space-y-1 pl-5">
             <li>Employee ID is generated automatically (`EMP-1001+`).</li>
             <li>Login username is set to the generated Employee ID.</li>
             <li>
               A secure temporary password is generated once and must be changed
               at first login.
-            </li>
-            <li>
-              Account is created as <code>EMPLOYEE</code> with{' '}
-              <code>EMPLOYEE_SELF_SERVICE</code> role.
             </li>
           </ul>
         </section>

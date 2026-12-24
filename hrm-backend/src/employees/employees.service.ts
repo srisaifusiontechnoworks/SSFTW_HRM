@@ -19,6 +19,7 @@ import {
   UserStatus,
 } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { resolveCategoryFromRoleCode } from '../users/users.service.js';
 
 export interface ListEmployeesQueryDto {
   page?: string | number;
@@ -320,22 +321,37 @@ export class EmployeesService {
       >`SELECT nextval('employee_code_seq') AS nextval`;
       const employeeCode = `EMP-${Number(seqRows[0].nextval)}`;
 
-      const selfServiceRole = await tx.role.findUnique({
-        where: { code: 'EMPLOYEE_SELF_SERVICE' },
-        select: { id: true },
-      });
-      if (!selfServiceRole) {
+      const dtoWithRole = dto as unknown as { roleId?: unknown; roleCode?: unknown };
+      const requestedRoleId =
+        typeof dtoWithRole.roleId === 'string' ? dtoWithRole.roleId.trim() : '';
+      const requestedRoleCode =
+        typeof dtoWithRole.roleCode === 'string' ? dtoWithRole.roleCode.trim() : '';
+
+      const selectedRole = requestedRoleId
+        ? await tx.role.findUnique({
+            where: { id: requestedRoleId },
+            select: { id: true, code: true },
+          })
+        : await tx.role.findUnique({
+            where: { code: requestedRoleCode || 'EMPLOYEE_SELF_SERVICE' },
+            select: { id: true, code: true },
+          });
+      if (!selectedRole) {
         throw new InternalServerErrorException(
-          'EMPLOYEE_SELF_SERVICE role is not configured',
+          `${requestedRoleCode || requestedRoleId || 'EMPLOYEE_SELF_SERVICE'} role is not configured`,
         );
       }
+
+      const derivedCategory = resolveCategoryFromRoleCode(
+        selectedRole.code ?? 'EMPLOYEE_SELF_SERVICE',
+      );
 
       const user = await tx.user.create({
         data: {
           username: employeeCode,
           email,
           passwordHash,
-          category: UserCategory.EMPLOYEE,
+          category: derivedCategory,
           status: UserStatus.ACTIVE,
           mustChangePassword: true,
         },
@@ -353,13 +369,13 @@ export class EmployeesService {
         where: {
           userId_roleId: {
             userId: user.id,
-            roleId: selfServiceRole.id,
+            roleId: selectedRole.id,
           },
         },
         update: {},
         create: {
           userId: user.id,
-          roleId: selfServiceRole.id,
+          roleId: selectedRole.id,
         },
       });
 

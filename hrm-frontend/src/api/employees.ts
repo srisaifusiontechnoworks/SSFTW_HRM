@@ -101,6 +101,7 @@ export interface CreateEmployeePayload {
   emergencyContactPhone?: string;
   employmentType?: EmploymentType;
   employmentStatus?: EmploymentStatus;
+  roleCode?: string;
   guardians?: GuardianInputPayload[];
 }
 

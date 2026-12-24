@@ -248,6 +248,17 @@ model User {
   uploadedDocuments           EmployeeDocument[]             @relation("DocumentUploader")
   hrReviewedAttendanceRequests  AttendanceRequest[]          @relation("AttendanceRequestHrReviewer")
   ceoReviewedAttendanceRequests AttendanceRequest[]          @relation("AttendanceRequestCeoReviewer")
+  proposedSundayWorks           SundayWorkProposal[]         @relation("SundayProposalProposer")
+  reviewedSundayWorks           SundayWorkProposal[]         @relation("SundayProposalReviewer")
+  createdShifts                 ShiftDefinition[]            @relation("ShiftCreator")
+  shiftAssignmentsCreated       ShiftAssignmentRecord[]      @relation("ShiftAssignmentActor")
+  shiftChangeRequestsMade       ShiftChangeRequest[]         @relation("ShiftChangeRequester")
+  shiftChangeRequestsHr         ShiftChangeRequest[]         @relation("ShiftChangeHrReviewer")
+  shiftChangeRequestsFinal      ShiftChangeRequest[]         @relation("ShiftChangeFinalReviewer")
+  shiftRotationsCreated         ShiftRotationPattern[]       @relation("ShiftRotationCreator")
+  employeeShiftRotations        EmployeeShiftRotation[]      @relation("ShiftRotationAssigner")
+  sundayDeclarationsMade        ShiftSundayDeclaration[]     @relation("ShiftSundayDeclarer")
+  sundayDeclarationsReviewed    ShiftSundayDeclaration[]     @relation("ShiftSundayReviewer")
   auditLogs           AuditLog[]
 
   @@index([category])
@@ -282,8 +293,9 @@ model Role {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
-  rolePermissions RolePermission[]
-  userRoles       UserRole[]
+  rolePermissions        RolePermission[]
+  userRoles              UserRole[]
+  sourcedUserPermissions UserPermission[] @relation("UserPermissionSourceRole")
 }
 
 model Permission {
@@ -331,15 +343,18 @@ model UserPermission {
   userId       String
   permissionId String
   granted      Boolean  @default(true) // true = explicit grant, false = explicit deny (deny overrides all grants)
+  sourceRoleId String?
   assignedAt   DateTime @default(now())
   assignedById String?
 
   user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
   permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+  sourceRole Role?      @relation("UserPermissionSourceRole", fields: [sourceRoleId], references: [id], onDelete: SetNull)
   assignedBy User?      @relation("UserPermissionAssigner", fields: [assignedById], references: [id], onDelete: SetNull)
 
   @@id([userId, permissionId])
   @@index([assignedById])
+  @@index([sourceRoleId])
 }
 
 // ---------------------------------------------------------------------------
@@ -360,6 +375,7 @@ model Department {
   approvalAuthorities DepartmentApprovalAuthority[]
   weeklyOffRules     WeeklyOffRule[]
   holidayCalendars HolidayCalendar[]
+  sundayWorkProposals SundayWorkProposalDepartment[]
 }
 
 model Designation {
@@ -377,6 +393,10 @@ model Designation {
   @@index([departmentId])
 }
 
+
+
+
+
 // Scopes PRODUCTION_MANAGER access by department; surrogate ID allows
 // adding optional shift/team/production-line columns later without PK changes.
 model UserDepartmentScope {
@@ -391,6 +411,10 @@ model UserDepartmentScope {
   @@unique([userId, departmentId])
   @@index([departmentId])
 }
+
+
+
+
 
 model Employee {
   id                    String           @id @default(cuid())
@@ -426,6 +450,10 @@ model Employee {
   leaveRequests               LeaveRequest[]
   supervisorAssignments       EmployeeSupervisorAssignment[]
   shiftAssignments            EmployeeShiftAssignment[]
+  shiftAssignmentRecords      ShiftAssignmentRecord[]
+  shiftChangeRequests         ShiftChangeRequest[]
+  shiftRotations              EmployeeShiftRotation[]
+  shiftMissingAlerts          ShiftMissingAssignmentAlert[]
   probationEligibilityHistory ProbationEligibilityHistory[]
   leaveBalances               LeaveBalance[]
   leaveLedgers                LeaveLedger[]
@@ -507,6 +535,7 @@ model Attendance {
   checkIn    DateTime?
   checkOut   DateTime?
   status     AttendanceStatus @default(PRESENT)
+  isUnexpectedSundayPunch Boolean @default(false)
   notes      String?
   createdAt  DateTime         @default(now())
   updatedAt  DateTime         @updatedAt
@@ -1184,6 +1213,55 @@ model AttendanceRequest {
   @@index([punchId])
 }
 
+enum SundayWorkScope {
+  ALL_EMPLOYEES
+  SELECTED_DEPARTMENTS
+}
+
+enum SundayWorkStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+model SundayWorkProposal {
+  id             String           @id @default(cuid())
+  date           DateTime         @db.Date
+  scope          SundayWorkScope
+  status         SundayWorkStatus @default(PENDING)
+  reason         String
+  proposedById   String
+  proposedAt     DateTime         @default(now())
+  reviewedById   String?
+  reviewedAt     DateTime?
+  decisionReason String?
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+
+  proposedBy  User                           @relation("SundayProposalProposer", fields: [proposedById], references: [id], onDelete: Restrict)
+  reviewedBy  User?                          @relation("SundayProposalReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+  departments SundayWorkProposalDepartment[]
+
+  @@index([date, status])
+  @@index([status])
+}
+
+model SundayWorkProposalDepartment {
+  id           String @id @default(cuid())
+  proposalId   String
+  departmentId String
+
+  proposal   SundayWorkProposal @relation(fields: [proposalId], references: [id], onDelete: Cascade)
+  department Department         @relation(fields: [departmentId], references: [id], onDelete: Restrict)
+
+  @@unique([proposalId, departmentId])
+  @@index([departmentId])
+}
+
+
+
+
+
 enum WorkflowStepStatus {
   PENDING
   APPROVED
@@ -1228,6 +1306,225 @@ model WorkflowInstance {
   @@index([moduleType, entityId, status])
   @@index([requesterUserId, status])
   @@index([departmentId])
+}
+
+// ---------------------------------------------------------------------------
+// Shift Management Module
+// ---------------------------------------------------------------------------
+
+enum ShiftType {
+  GENERAL
+  NIGHT
+  CUSTOM
+}
+
+enum ShiftChangeWorkflowKind {
+  SUPERVISOR_TO_PPC
+  MANAGER_TO_HR_EXEC
+}
+
+enum ShiftChangeStatus {
+  PENDING_PPC
+  PENDING_HR
+  PENDING_EXECUTIVE
+  APPROVED
+  REJECTED
+}
+
+model ShiftDefinition {
+  id               String    @id @default(cuid())
+  code             String    @unique
+  name             String
+  shiftType        ShiftType @default(CUSTOM)
+  startTime        String
+  endTime          String
+  isOvernight      Boolean   @default(false)
+  paidBreakMinutes Int       @default(0)
+  isActive         Boolean   @default(true)
+  isDefault        Boolean   @default(false)
+  createdById      String
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  createdBy       User                    @relation("ShiftCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  assignments     ShiftAssignmentRecord[]
+  changeRequests  ShiftChangeRequest[]
+  rotationSteps   ShiftRotationStep[]
+
+  @@index([isActive])
+  @@index([isDefault])
+}
+
+model ShiftAssignmentRecord {
+  id             String    @id @default(cuid())
+  employeeId     String
+  shiftId        String
+  effectiveFrom  DateTime  @db.Date
+  effectiveTo    DateTime? @db.Date
+  isActive       Boolean   @default(true)
+  assignedById   String
+  assignedByRole String
+  notes          String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  employee       Employee             @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  shift          ShiftDefinition      @relation(fields: [shiftId], references: [id], onDelete: Restrict)
+  assignedBy     User                 @relation("ShiftAssignmentActor", fields: [assignedById], references: [id], onDelete: Restrict)
+  changeRequests ShiftChangeRequest[]
+
+  @@index([employeeId, isActive, effectiveFrom])
+  @@index([shiftId])
+}
+
+model ShiftChangeRequest {
+  id                  String                  @id @default(cuid())
+  workflowKind        ShiftChangeWorkflowKind
+  employeeId          String
+  currentAssignmentId String?
+  requestedShiftId    String
+  effectiveFrom       DateTime                @db.Date
+  effectiveTo         DateTime?               @db.Date
+  reason              String
+  status              ShiftChangeStatus
+  requestedById       String
+  requestedByRole     String
+  requestedAt         DateTime                @default(now())
+  hrReviewedById      String?
+  hrReviewedAt        DateTime?
+  hrRemarks           String?
+  finalReviewedById   String?
+  finalReviewedAt     DateTime?
+  finalRemarks        String?
+  executedById        String?
+  executedAt          DateTime?
+  createdAt           DateTime                @default(now())
+  updatedAt           DateTime                @updatedAt
+
+  employee          Employee               @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  currentAssignment ShiftAssignmentRecord? @relation(fields: [currentAssignmentId], references: [id], onDelete: SetNull)
+  requestedShift    ShiftDefinition        @relation(fields: [requestedShiftId], references: [id], onDelete: Restrict)
+  requestedBy       User                   @relation("ShiftChangeRequester", fields: [requestedById], references: [id], onDelete: Restrict)
+  hrReviewedBy      User?                  @relation("ShiftChangeHrReviewer", fields: [hrReviewedById], references: [id], onDelete: SetNull)
+  finalReviewedBy   User?                  @relation("ShiftChangeFinalReviewer", fields: [finalReviewedById], references: [id], onDelete: SetNull)
+
+  @@index([status])
+  @@index([employeeId])
+  @@index([workflowKind, status])
+}
+
+model ShiftRotationPattern {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  description String?
+  isActive    Boolean  @default(true)
+  createdById String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  createdBy   User                    @relation("ShiftRotationCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  steps       ShiftRotationStep[]
+  assignments EmployeeShiftRotation[]
+}
+
+model ShiftRotationStep {
+  id           String @id @default(cuid())
+  patternId    String
+  stepOrder    Int
+  shiftId      String
+  durationDays Int    @default(7)
+
+  pattern ShiftRotationPattern @relation(fields: [patternId], references: [id], onDelete: Cascade)
+  shift   ShiftDefinition      @relation(fields: [shiftId], references: [id], onDelete: Restrict)
+
+  @@unique([patternId, stepOrder])
+}
+
+model EmployeeShiftRotation {
+  id            String    @id @default(cuid())
+  employeeId    String
+  patternId     String
+  effectiveFrom DateTime  @db.Date
+  effectiveTo   DateTime? @db.Date
+  isActive      Boolean   @default(true)
+  assignedById  String
+  createdAt     DateTime  @default(now())
+
+  employee   Employee             @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  pattern    ShiftRotationPattern @relation(fields: [patternId], references: [id], onDelete: Restrict)
+  assignedBy User                 @relation("ShiftRotationAssigner", fields: [assignedById], references: [id], onDelete: Restrict)
+
+  @@index([employeeId, isActive])
+}
+
+model WeeklyScheduleConfig {
+  id          String   @id @default(cuid())
+  monday      Boolean  @default(true)
+  tuesday     Boolean  @default(true)
+  wednesday   Boolean  @default(true)
+  thursday    Boolean  @default(true)
+  friday      Boolean  @default(true)
+  saturday    Boolean  @default(true)
+  sunday      Boolean  @default(false)
+  updatedById String?
+  updatedAt   DateTime @updatedAt
+}
+
+model ShiftSundayDeclaration {
+  id             String           @id @default(cuid())
+  date           DateTime         @db.Date
+  scope          SundayWorkScope
+  departmentIds  String[]         @default([])
+  reason         String
+  status         SundayWorkStatus @default(PENDING)
+  declaredById   String
+  declaredAt     DateTime         @default(now())
+  reviewedById   String?
+  reviewedAt     DateTime?
+  decisionReason String?
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+
+  declaredBy User  @relation("ShiftSundayDeclarer", fields: [declaredById], references: [id], onDelete: Restrict)
+  reviewedBy User? @relation("ShiftSundayReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  @@index([date, status])
+  @@index([status])
+}
+
+model ShiftMissingAssignmentAlert {
+  id                          String    @id @default(cuid())
+  employeeId                  String    @unique
+  message                     String
+  isAcknowledgedByPpc         Boolean   @default(false)
+  ppcAckById                  String?
+  ppcAckAt                    DateTime?
+  isAcknowledgedBySupervisor  Boolean   @default(false)
+  supAckById                  String?
+  supAckAt                    DateTime?
+  createdAt                   DateTime  @default(now())
+  updatedAt                   DateTime  @updatedAt
+
+  employee Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+}
+
+model ShiftAuditLog {
+  id            String    @id @default(cuid())
+  entityType    String
+  entityId      String
+  action        String
+  actorUserId   String
+  actorRole     String
+  reason        String?
+  decision      String?
+  approverId    String?
+  effectiveDate DateTime? @db.Date
+  previousValue Json?
+  newValue      Json?
+  createdAt     DateTime  @default(now())
+
+  @@index([entityType, entityId])
+  @@index([createdAt])
 }
 
 model WorkflowStep {

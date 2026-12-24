@@ -48,6 +48,17 @@ const USER_SAFE_SELECT = {
   },
 } as const;
 
+export function resolveCategoryFromRoleCode(roleCode: string): UserCategory {
+  const code = roleCode.trim().toUpperCase();
+  if (code === 'CEO') return UserCategory.CEO;
+  if (code === 'CIO') return UserCategory.CIO;
+  if (code === 'MANAGER') return UserCategory.MANAGER;
+  if (code === 'PPC') return UserCategory.PPC;
+  if (code === 'SUPERVISOR') return UserCategory.SUPERVISOR;
+  if (code.startsWith('HR')) return UserCategory.HR;
+  return UserCategory.EMPLOYEE;
+}
+
 @Injectable()
 export class UsersService {
   constructor(
@@ -239,6 +250,101 @@ export class UsersService {
 
     await this.prisma.userRole.delete({
       where: { userId_roleId: { userId, roleId } },
+    });
+
+    return this.findOne(userId);
+  }
+
+  async changeUserRole(
+    userId: string,
+    dto: {
+      roleId?: string;
+      roleCode?: string;
+      designationId?: string;
+      reason?: string;
+    },
+    actor: AuthenticatedUser,
+  ) {
+    if (userId === actor.id) {
+      throw new ForbiddenException(
+        'Administrators cannot modify their own role assignments',
+      );
+    }
+
+    if (!dto?.roleId && !dto?.roleCode) {
+      throw new BadRequestException('roleId or roleCode is required');
+    }
+
+    const role = await this.prisma.role.findUnique({
+      where: dto.roleId ? { id: dto.roleId } : { code: dto.roleCode!.trim() },
+    });
+    if (!role) {
+      throw new NotFoundException('Role not found');
+    }
+
+    const newCategory = resolveCategoryFromRoleCode(role.code);
+
+    await this.prisma.$transaction(async (tx) => {
+      const existingUser = await tx.user.findUnique({
+        where: { id: userId },
+        include: {
+          userRoles: { include: { role: { select: { id: true, code: true, name: true } } } },
+          employee: { select: { id: true, designationId: true } },
+        },
+      });
+      if (!existingUser) {
+        throw new NotFoundException('User not found');
+      }
+
+      const previousRoleIds = existingUser.userRoles.map((ur) => ur.role.id);
+      const previousRoles = existingUser.userRoles.map((ur) => ur.role.code);
+      const previousCategory = existingUser.category;
+      const previousDesignationId = existingUser.employee?.designationId ?? null;
+
+      await tx.userRole.deleteMany({ where: { userId } });
+      await tx.userRole.create({
+        data: { userId, roleId: role.id, assignedById: actor.id },
+      });
+
+      if (previousRoleIds.length > 0 && tx.userPermission?.deleteMany) {
+        await tx.userPermission.deleteMany({
+          where: {
+            userId,
+            sourceRoleId: { in: previousRoleIds },
+          },
+        });
+      }
+
+      await tx.user.update({
+        where: { id: userId },
+        data: { category: newCategory },
+      });
+
+      if (dto.designationId && existingUser.employee) {
+        await tx.employee.update({
+          where: { id: existingUser.employee.id },
+          data: { designationId: dto.designationId },
+        });
+      }
+
+      await tx.auditLog.create({
+        data: {
+          userId: actor.id,
+          action: 'USER_ROLE_CHANGED',
+          resource: 'User',
+          targetId: userId,
+          metadata: {
+            employeeId: existingUser.employee?.id ?? null,
+            previousRoles,
+            newRoleCode: role.code,
+            previousCategory,
+            newCategory,
+            previousDesignationId,
+            newDesignationId: dto.designationId ?? previousDesignationId,
+            reason: dto.reason?.trim() || null,
+          },
+        },
+      });
     });
 
     return this.findOne(userId);

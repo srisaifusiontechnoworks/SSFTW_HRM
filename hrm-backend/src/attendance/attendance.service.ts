@@ -26,6 +26,10 @@ export interface ListAttendanceQueryDto {
   page?: string | number;
   limit?: string | number;
   date?: string;
+  from?: string;
+  to?: string;
+  sundayOnly?: string | boolean;
+  sundayWorkStatus?: string;
   employeeId?: string;
   departmentId?: string;
   status?: string;
@@ -105,6 +109,37 @@ export class AttendanceService {
       dateFilter = normalizeUtcDate(parsed);
     }
 
+    let fromDate: Date | undefined;
+    if (query?.from) {
+      const parsed = new Date(query.from);
+      if (Number.isNaN(parsed.getTime())) {
+        throw new BadRequestException('Invalid from date filter');
+      }
+      fromDate = normalizeUtcDate(parsed);
+    }
+
+    let toDate: Date | undefined;
+    if (query?.to) {
+      const parsed = new Date(query.to);
+      if (Number.isNaN(parsed.getTime())) {
+        throw new BadRequestException('Invalid to date filter');
+      }
+      toDate = normalizeUtcDate(parsed);
+    }
+
+    const sundayOnly =
+      query?.sundayOnly === true || query?.sundayOnly === 'true';
+    const sundayWorkStatus =
+      typeof query?.sundayWorkStatus === 'string'
+        ? query.sundayWorkStatus.trim().toUpperCase()
+        : '';
+    if (
+      sundayWorkStatus &&
+      !['APPROVED', 'UNAPPROVED', 'UNEXPECTED_PUNCH'].includes(sundayWorkStatus)
+    ) {
+      throw new BadRequestException('Invalid sundayWorkStatus filter');
+    }
+
     let statusFilter: AttendanceStatus | undefined;
     if (query?.status) {
       if (
@@ -133,11 +168,61 @@ export class AttendanceService {
         : undefined;
 
     const where: Prisma.AttendanceWhereInput = {
-      ...(dateFilter ? { date: dateFilter } : {}),
+      ...(dateFilter
+        ? { date: dateFilter }
+        : fromDate || toDate
+          ? {
+              date: {
+                ...(fromDate ? { gte: fromDate } : {}),
+                ...(toDate ? { lte: toDate } : {}),
+              },
+            }
+          : {}),
       ...(employeeId ? { employeeId } : {}),
       ...(statusFilter ? { status: statusFilter } : {}),
       ...(employeeDeptFilter ? { employee: employeeDeptFilter } : {}),
+      ...(sundayWorkStatus === 'UNEXPECTED_PUNCH'
+        ? { isUnexpectedSundayPunch: true }
+        : {}),
     };
+
+    if ((sundayOnly || sundayWorkStatus === 'APPROVED' || sundayWorkStatus === 'UNAPPROVED') && this.prisma.$queryRaw) {
+      const sundayIds = await this.prisma.$queryRaw<Array<{ id: string }>>`
+        SELECT "id" FROM "Attendance" WHERE EXTRACT(DOW FROM "date") = 0
+      `;
+      const idSet = new Set(sundayIds.map((r) => r.id));
+      if (sundayWorkStatus === 'APPROVED' || sundayWorkStatus === 'UNAPPROVED') {
+        const candidates = await this.prisma.attendance.findMany({
+          where: { ...where, id: { in: Array.from(idSet) } },
+          select: { id: true, date: true, employee: { select: { departmentId: true } } },
+        });
+        const approvedProposals =
+          (await this.prisma.sundayWorkProposal?.findMany?.({
+            where: { status: 'APPROVED' },
+            select: {
+              date: true,
+              scope: true,
+              departments: { select: { departmentId: true } },
+            },
+          })) ?? [];
+        const filteredIds = candidates
+          .filter((c) => {
+            const iso = c.date.toISOString().slice(0, 10);
+            const deptId = c.employee?.departmentId;
+            const isApproved = approvedProposals.some(
+              (p) =>
+                p.date.toISOString().slice(0, 10) === iso &&
+                (p.scope === 'ALL_EMPLOYEES' ||
+                  (deptId && p.departments.some((d) => d.departmentId === deptId))),
+            );
+            return sundayWorkStatus === 'APPROVED' ? isApproved : !isApproved;
+          })
+          .map((c) => c.id);
+        where.id = { in: filteredIds };
+      } else {
+        where.id = { in: Array.from(idSet) };
+      }
+    }
 
     const skip = (page - 1) * limit;
 

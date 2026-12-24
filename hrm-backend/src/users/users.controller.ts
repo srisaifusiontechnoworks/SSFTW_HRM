@@ -58,6 +58,23 @@ export class UsersController {
     return this.usersService.assignRole(id, body ?? {}, actor);
   }
 
+  @Patch(':id/role')
+  @Permissions('employee:manage')
+  @ApiOperation({ summary: 'Change a user system role (and optional designation) with audit history' })
+  changeRole(
+    @Param('id') id: string,
+    @Body()
+    body: {
+      roleId?: string;
+      roleCode?: string;
+      designationId?: string;
+      reason?: string;
+    },
+    @CurrentUser() actor: AuthenticatedUser,
+  ) {
+    return this.usersService.changeUserRole(id, body ?? {}, actor);
+  }
+
   @Delete(':id/roles/:roleId')
   @ApiOperation({ summary: 'Remove a role from a user' })
   removeRole(@Param('id') id: string, @Param('roleId') roleId: string) {

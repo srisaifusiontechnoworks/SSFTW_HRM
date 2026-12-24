@@ -34,6 +34,8 @@ export function AttendanceReportsPanel() {
   const [from, setFrom] = useState(() => `${todayIst().slice(0, 7)}-01`);
   const [to, setTo] = useState(() => todayIst());
   const [departmentId, setDepartmentId] = useState('');
+  const [sundayOnly, setSundayOnly] = useState(false);
+  const [sundayWorkStatus, setSundayWorkStatus] = useState('');
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
 
@@ -86,6 +88,8 @@ export function AttendanceReportsPanel() {
             ? to
             : undefined,
         departmentId: departmentId || undefined,
+        sundayOnly: sundayOnly || undefined,
+        sundayWorkStatus: sundayWorkStatus || undefined,
         search: search.trim() || undefined,
         page,
         limit: 50,
@@ -98,7 +102,7 @@ export function AttendanceReportsPanel() {
     } finally {
       setLoading(false);
     }
-  }, [reportType, date, month, from, to, departmentId, search, page]);
+  }, [reportType, date, month, from, to, departmentId, sundayOnly, sundayWorkStatus, search, page]);
 
   useEffect(() => {
     void loadReport();
@@ -338,6 +342,43 @@ export function AttendanceReportsPanel() {
               ))}
             </select>
           </div>
+        )}
+
+        {(reportType === 'EMPLOYEE_WISE' || reportType === 'DEPARTMENT_WISE') && (
+          <>
+            <div className="flex items-end pb-1">
+              <label className="flex items-center gap-1.5 text-sm text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={sundayOnly}
+                  onChange={(e) => {
+                    setSundayOnly(e.target.checked);
+                    setPage(1);
+                  }}
+                  className="rounded border-slate-300"
+                />
+                Sunday Only
+              </label>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-600">
+                Sunday Status
+              </label>
+              <select
+                value={sundayWorkStatus}
+                onChange={(e) => {
+                  setSundayWorkStatus(e.target.value);
+                  setPage(1);
+                }}
+                className="mt-1 rounded-md border border-slate-300 px-2.5 py-1.5 text-sm"
+              >
+                <option value="">All</option>
+                <option value="APPROVED">Approved Sunday Work</option>
+                <option value="UNAPPROVED">Unapproved Sunday</option>
+                <option value="UNEXPECTED_PUNCH">Unexpected Sunday Punch</option>
+              </select>
+            </div>
+          </>
         )}
 
         <div>

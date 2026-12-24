@@ -13,6 +13,7 @@ import { NotificationsModule } from './notifications/notifications.module.js';
 import { PrismaModule } from './prisma/prisma.module.js';
 import { ProductionModule } from './production/production.module.js';
 import { RolesModule } from './roles/roles.module.js';
+import { ShiftsModule } from './shifts/shifts.module.js';
 import { UsersModule } from './users/users.module.js';
 import { WorkflowModule } from './workflow/workflow.module.js';
 
@@ -31,6 +32,7 @@ import { WorkflowModule } from './workflow/workflow.module.js';
     LeavesModule,
     NotificationsModule,
     WorkflowModule,
+    ShiftsModule,
   ],
   controllers: [AppController],
   providers: [AppService],

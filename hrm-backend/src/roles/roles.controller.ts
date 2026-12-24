@@ -22,6 +22,7 @@ export class RolesController {
   constructor(private readonly rolesService: RolesService) {}
 
   @Get()
+  @Permissions('employee:manage')
   @ApiOperation({ summary: 'List all roles' })
   findAll() {
     return this.rolesService.findAll();

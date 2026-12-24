@@ -176,4 +176,91 @@ describe('UsersService & RolesService (Phase 1.4)', () => {
       usersService.updateStatus('ceo-1', UserStatus.INACTIVE, 'hr-admin-1'),
     ).rejects.toThrow(BadRequestException);
   });
+
+  it('changeUserRole promotes Manager -> PPC and PPC -> Manager atomically with AuditLog and category sync', async () => {
+    const deleteManyRoles = vi.fn().mockResolvedValue({ count: 1 });
+    const deleteManyUserPerms = vi.fn().mockResolvedValue({ count: 2 });
+    const createRole = vi.fn().mockResolvedValue({});
+    const updateUser = vi.fn().mockResolvedValue({});
+    const updateEmployee = vi.fn().mockResolvedValue({});
+    const createAudit = vi.fn().mockResolvedValue({});
+
+    const txMock = {
+      user: {
+        findUnique: vi.fn().mockResolvedValue({
+          id: 'u-mgr',
+          category: UserCategory.MANAGER,
+          userRoles: [{ role: { id: 'r-mgr', code: 'MANAGER', name: 'Manager' } }],
+          employee: { id: 'emp-mgr', designationId: 'desig-1' },
+        }),
+        update: updateUser,
+      },
+      userRole: { deleteMany: deleteManyRoles, create: createRole },
+      userPermission: { deleteMany: deleteManyUserPerms },
+      employee: { update: updateEmployee },
+      auditLog: { create: createAudit },
+    };
+
+    const localPrisma = {
+      role: {
+        findUnique: vi.fn().mockResolvedValue({ id: 'r-ppc', code: 'PPC', name: 'PPC' }),
+      },
+      user: {
+        findUnique: vi.fn().mockResolvedValue({
+          id: 'u-mgr',
+          username: 'EMP-10',
+          email: null,
+          category: UserCategory.PPC,
+          status: UserStatus.ACTIVE,
+          mustChangePassword: false,
+          lastLoginAt: null,
+          createdAt: new Date(),
+          userRoles: [{ role: { id: 'r-ppc', code: 'PPC', name: 'PPC' } }],
+        }),
+      },
+      $transaction: vi.fn(async (cb: (tx: typeof txMock) => Promise<unknown>) => cb(txMock)),
+    } as any;
+
+    const svc = new UsersService(localPrisma, { getEffectivePermissions: vi.fn().mockResolvedValue(['shift:create']) } as any);
+    const hrActor: AuthenticatedUser = {
+      id: 'hr-1',
+      username: 'hr',
+      email: null,
+      category: UserCategory.HR,
+      status: UserStatus.ACTIVE,
+      mustChangePassword: false,
+      roles: ['HR_EMPLOYEE_ADMIN'],
+    };
+
+    const res = await svc.changeUserRole(
+      'u-mgr',
+      { roleCode: 'PPC', designationId: 'desig-2', reason: 'Promoted to PPC' },
+      hrActor,
+    );
+
+    expect(deleteManyRoles).toHaveBeenCalledWith({ where: { userId: 'u-mgr' } });
+    expect(deleteManyUserPerms).toHaveBeenCalledWith({
+      where: { userId: 'u-mgr', sourceRoleId: { in: ['r-mgr'] } },
+    });
+    expect(createRole).toHaveBeenCalledWith({
+      data: { userId: 'u-mgr', roleId: 'r-ppc', assignedById: 'hr-1' },
+    });
+    expect(updateUser).toHaveBeenCalledWith({
+      where: { id: 'u-mgr' },
+      data: { category: UserCategory.PPC },
+    });
+    expect(updateEmployee).toHaveBeenCalledWith({
+      where: { id: 'emp-mgr' },
+      data: { designationId: 'desig-2' },
+    });
+    expect(createAudit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          action: 'USER_ROLE_CHANGED',
+          targetId: 'u-mgr',
+        }),
+      }),
+    );
+    expect(res.category).toBe(UserCategory.PPC);
+  });
 });

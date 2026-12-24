@@ -83,6 +83,10 @@ export async function fetchAttendanceList(params: {
   page?: number;
   limit?: number;
   date?: string;
+  from?: string;
+  to?: string;
+  sundayOnly?: boolean;
+  sundayWorkStatus?: string;
   employeeId?: string;
   departmentId?: string;
   status?: string;
@@ -322,6 +326,8 @@ export async function fetchAttendanceReport(params: {
   month?: string;
   from?: string;
   to?: string;
+  sundayOnly?: boolean;
+  sundayWorkStatus?: string;
   employeeId?: string;
   departmentId?: string;
   search?: string;
@@ -338,5 +344,113 @@ export async function fetchAttendanceReport(params: {
     page: number;
     limit: number;
   }>('/attendance/reports', { params });
+  return res.data;
+}
+
+export type SundayWorkScope = 'ALL_EMPLOYEES' | 'SELECTED_DEPARTMENTS';
+export type SundayWorkStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
+
+export interface SundayWorkProposalRecord {
+  id: string;
+  date: string;
+  scope: SundayWorkScope;
+  status: SundayWorkStatus;
+  reason: string;
+  proposedAt: string;
+  reviewedAt: string | null;
+  decisionReason: string | null;
+  proposedBy?: { id: string; username: string; email?: string | null };
+  reviewedBy?: { id: string; username: string; email?: string | null } | null;
+  departments: Array<{
+    department: { id: string; code: string; name: string };
+  }>;
+}
+
+export async function proposeSundayWork(payload: {
+  date: string;
+  scope: SundayWorkScope;
+  departmentIds?: string[];
+  reason: string;
+}) {
+  const res = await apiClient.post<SundayWorkProposalRecord>(
+    '/attendance/sunday-proposals',
+    payload,
+  );
+  return res.data;
+}
+
+export async function fetchSundayWorkProposals(params?: {
+  status?: SundayWorkStatus;
+  from?: string;
+  to?: string;
+  departmentId?: string;
+}) {
+  const res = await apiClient.get<SundayWorkProposalRecord[]>(
+    '/attendance/sunday-proposals',
+    { params },
+  );
+  return res.data;
+}
+
+export async function approveSundayWorkProposal(
+  id: string,
+  decisionReason?: string,
+) {
+  const res = await apiClient.patch<SundayWorkProposalRecord>(
+    `/attendance/sunday-proposals/${id}/approve`,
+    { decisionReason },
+  );
+  return res.data;
+}
+
+export async function rejectSundayWorkProposal(
+  id: string,
+  decisionReason?: string,
+) {
+  const res = await apiClient.patch<SundayWorkProposalRecord>(
+    `/attendance/sunday-proposals/${id}/reject`,
+    { decisionReason },
+  );
+  return res.data;
+}
+
+export interface SimulatedPunchPayload {
+  employeeId: string;
+  biometricPin?: string;
+  punchTimestamp: string;
+  verificationMode?: 'PIN' | 'FINGERPRINT' | 'FACE' | 'CARD' | 'MANUAL_SIMULATION';
+  reference?: string;
+}
+
+export async function submitSimulatedPunch(payload: SimulatedPunchPayload) {
+  const res = await apiClient.post('/attendance/simulated-punches', payload);
+  return res.data;
+}
+
+export async function fetchSimulatedPunches() {
+  const res = await apiClient.get<Array<Record<string, unknown>>>('/attendance/simulated-punches');
+  return res.data;
+}
+
+export async function fetchDailyLedger(params: {
+  date: string;
+  departmentId?: string;
+  employeeId?: string;
+  status?: string;
+}) {
+  const res = await apiClient.get<Array<Record<string, unknown>>>('/attendance/ledger/daily', {
+    params,
+  });
+  return res.data;
+}
+
+export async function fetchMonthlyLedger(params: {
+  month: string;
+  departmentId?: string;
+  employeeId?: string;
+}) {
+  const res = await apiClient.get<Array<Record<string, unknown>>>('/attendance/ledger/monthly', {
+    params,
+  });
   return res.data;
 }

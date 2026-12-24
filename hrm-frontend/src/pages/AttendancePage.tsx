@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { AttendanceReportsPanel } from '../components/AttendanceReportsPanel';
+import { SundayWorkProposalsPanel } from '../components/SundayWorkProposalsPanel';
 import { AttendanceRequestsPanel } from '../components/AttendanceRequestsPanel';
 import {
   AlertCircle,
@@ -38,6 +39,8 @@ import {
 import { type DepartmentRecord, fetchDepartmentsList } from '../api/departments';
 import { type EmployeeRecord, fetchEmployees } from '../api/employees';
 import { useAuth } from '../context/AuthContext';
+import { AttendanceLedgerSection } from '../components/attendance/AttendanceLedgerSection';
+import { SimulatedBiometricSection } from '../components/attendance/SimulatedBiometricSection';
 import { formatIstTime } from '../utils/time';
 
 function getErrorMsg(err: unknown, fallback: string): string {
@@ -76,18 +79,21 @@ function StatusBadge({ status }: { status: AttendanceStatus }) {
 }
 
 export function AttendancePage() {
-  const { token } = useAuth();
+  const { token, user } = useAuth();
   const todayStr = new Date().toISOString().slice(0, 10);
 
   const [dateFilter, setDateFilter] = useState(todayStr);
+  const [ledgerRefreshKey, setLedgerRefreshKey] = useState(0);
   const [departmentFilter, setDepartmentFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
+  const [sundayOnlyFilter, setSundayOnlyFilter] = useState(false);
+  const [sundayWorkStatusFilter, setSundayWorkStatusFilter] = useState('');
   const [searchFilter, setSearchFilter] = useState('');
   const [searchParams] = useSearchParams();
   const initialTab = searchParams.get('tab');
   const initialRequestId = searchParams.get('requestId');
   const [viewMode, setViewMode] = useState<
-    'table' | 'calendar' | 'requests' | 'reports'
+    'table' | 'calendar' | 'requests' | 'reports' | 'sunday'
   >(initialTab === 'regularization' ? 'requests' : 'table');
 
   useEffect(() => {
@@ -134,9 +140,11 @@ export function AttendancePage() {
         fetchAttendanceList({
           page,
           limit: 15,
-          date: dateFilter || undefined,
+          date: sundayOnlyFilter || sundayWorkStatusFilter ? undefined : dateFilter || undefined,
           departmentId: departmentFilter || undefined,
           status: statusFilter || undefined,
+          sundayOnly: sundayOnlyFilter || undefined,
+          sundayWorkStatus: sundayWorkStatusFilter || undefined,
         }),
         fetchAttendanceSummary(dateFilter || undefined),
       ]);
@@ -149,7 +157,7 @@ export function AttendancePage() {
     } finally {
       setLoading(false);
     }
-  }, [token, page, dateFilter, departmentFilter, statusFilter]);
+  }, [token, page, dateFilter, departmentFilter, statusFilter, sundayOnlyFilter, sundayWorkStatusFilter]);
 
   useEffect(() => {
     if (!token) return;
@@ -292,6 +300,30 @@ export function AttendancePage() {
               ),
             )}
           </select>
+          <label className="inline-flex items-center gap-1.5 rounded-md border border-zinc-300 bg-white px-2.5 py-2 text-xs font-medium text-zinc-700">
+            <input
+              type="checkbox"
+              checked={sundayOnlyFilter}
+              onChange={(e) => {
+                setPage(1);
+                setSundayOnlyFilter(e.target.checked);
+              }}
+            />
+            Sunday Only
+          </label>
+          <select
+            value={sundayWorkStatusFilter}
+            onChange={(e) => {
+              setPage(1);
+              setSundayWorkStatusFilter(e.target.value);
+            }}
+            className="rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm focus:border-zinc-900 focus:outline-none"
+          >
+            <option value="">All Sunday Status</option>
+            <option value="APPROVED">Approved Sunday Work</option>
+            <option value="UNAPPROVED">Unapproved Sunday</option>
+            <option value="UNEXPECTED_PUNCH">Unexpected Sunday Punch</option>
+          </select>
           <div className="relative">
             <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-zinc-400" />
             <input
@@ -347,6 +379,17 @@ export function AttendancePage() {
             >
               Reports
             </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('sunday')}
+              className={`inline-flex items-center gap-1 rounded px-2.5 py-1.5 text-xs font-medium ${
+                viewMode === 'sunday'
+                  ? 'bg-white text-zinc-900 shadow-sm'
+                  : 'text-zinc-600'
+              }`}
+            >
+              Sunday Schedule
+            </button>
           </div>
         </div>
 
@@ -385,6 +428,10 @@ export function AttendancePage() {
       )}
 
       {viewMode === 'reports' && <AttendanceReportsPanel />}
+
+      {viewMode === 'sunday' && (
+        <SundayWorkProposalsPanel departments={departments} />
+      )}
 
       {/* Daily Attendance Table */}
       {(viewMode === 'table' || viewMode === 'calendar') && (
@@ -584,6 +631,14 @@ export function AttendancePage() {
             setSuccessMsg('Attendance corrected and audited.');
             loadData();
           }}
+        />
+      )}
+
+      <AttendanceLedgerSection refreshKey={ledgerRefreshKey} />
+
+      {user?.category === 'HR' && (
+        <SimulatedBiometricSection
+          onPunchSubmitted={() => setLedgerRefreshKey((k) => k + 1)}
         />
       )}
 

@@ -80,9 +80,72 @@ export class AuthService {
     };
 
     const accessToken = await this.jwtService.signAsync(payload);
+    const refreshToken = await this.jwtService.signAsync(
+      { sub: user.id, type: 'refresh' },
+      {
+        secret: process.env.JWT_REFRESH_SECRET || process.env.JWT_ACCESS_SECRET,
+        expiresIn: (process.env.JWT_REFRESH_EXPIRES_IN || '7d') as never,
+      },
+    );
 
     return {
       accessToken,
+      refreshToken,
+      user: {
+        id: user.id,
+        username: user.username,
+        email: user.email,
+        category: user.category,
+        status: user.status,
+        mustChangePassword: user.mustChangePassword,
+        roles: user.userRoles.map((ur) => ur.role.code),
+      },
+    };
+  }
+
+  async refresh(refreshToken: string) {
+    if (!refreshToken) {
+      throw new UnauthorizedException('Refresh token is required');
+    }
+    let decoded: { sub?: string; type?: string };
+    try {
+      decoded = await this.jwtService.verifyAsync(refreshToken, {
+        secret: process.env.JWT_REFRESH_SECRET || process.env.JWT_ACCESS_SECRET,
+      });
+    } catch {
+      throw new UnauthorizedException('Invalid or expired refresh token');
+    }
+    if (decoded?.type !== 'refresh' || !decoded?.sub) {
+      throw new UnauthorizedException('Invalid refresh token');
+    }
+
+    const user = await this.prisma.user.findUnique({
+      where: { id: decoded.sub },
+      include: {
+        userRoles: { include: { role: true } },
+      },
+    });
+    if (!user || user.status !== 'ACTIVE') {
+      throw new UnauthorizedException('User account is inactive or not found');
+    }
+
+    const payload: JwtPayload = {
+      sub: user.id,
+      username: user.username,
+      category: user.category,
+    };
+    const accessToken = await this.jwtService.signAsync(payload);
+    const nextRefreshToken = await this.jwtService.signAsync(
+      { sub: user.id, type: 'refresh' },
+      {
+        secret: process.env.JWT_REFRESH_SECRET || process.env.JWT_ACCESS_SECRET,
+        expiresIn: (process.env.JWT_REFRESH_EXPIRES_IN || '7d') as never,
+      },
+    );
+
+    return {
+      accessToken,
+      refreshToken: nextRefreshToken,
       user: {
         id: user.id,
         username: user.username,

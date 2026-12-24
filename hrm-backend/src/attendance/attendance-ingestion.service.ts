@@ -10,6 +10,8 @@ import {
   AttendanceStatus,
   PunchSource,
   PunchType,
+  SundayWorkScope,
+  SundayWorkStatus,
   UserCategory,
   UserStatus,
 } from '../generated/prisma/client.js';
@@ -88,8 +90,33 @@ export class AttendanceIngestionService {
     }
 
     const dateOnly = normalizeUtcDate(event.punchTime);
+    const isSunday = dateOnly.getUTCDay() === 0;
 
     return this.prisma.$transaction(async (tx) => {
+      let isUnexpectedSundayPunch = false;
+      if (isSunday && tx.sundayWorkProposal?.findFirst) {
+        const approvedSunday = await tx.sundayWorkProposal.findFirst({
+          where: {
+            date: dateOnly,
+            status: SundayWorkStatus.APPROVED,
+            OR: [
+              { scope: SundayWorkScope.ALL_EMPLOYEES },
+              ...(employee.departmentId
+                ? [
+                    {
+                      scope: SundayWorkScope.SELECTED_DEPARTMENTS,
+                      departments: { some: { departmentId: employee.departmentId } },
+                    },
+                  ]
+                : []),
+            ],
+          },
+          select: { id: true },
+        });
+        isUnexpectedSundayPunch = !approvedSunday;
+      } else if (isSunday) {
+        isUnexpectedSundayPunch = true;
+      }
       let attendance = await tx.attendance.findUnique({
         where: {
           employeeId_date: {
@@ -129,6 +156,14 @@ export class AttendanceIngestionService {
               date: dateOnly,
               checkIn: event.punchTime,
               status: AttendanceStatus.PRESENT,
+              ...(isUnexpectedSundayPunch
+                ? {
+                    isUnexpectedSundayPunch: true,
+                    notes:
+                      event.notes ??
+                      '[Unexpected Sunday Punch - Review Required]',
+                  }
+                : {}),
             },
           });
         } else {
@@ -136,6 +171,7 @@ export class AttendanceIngestionService {
             where: { id: attendance.id },
             data: {
               checkOut: null,
+              ...(isUnexpectedSundayPunch ? { isUnexpectedSundayPunch: true } : {}),
             },
           });
         }

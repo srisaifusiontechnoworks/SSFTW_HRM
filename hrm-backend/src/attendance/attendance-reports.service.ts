@@ -27,6 +27,8 @@ export interface AttendanceReportQuery {
   month?: string;
   from?: string;
   to?: string;
+  sundayOnly?: string | boolean;
+  sundayWorkStatus?: string;
   employeeId?: string;
   departmentId?: string;
   search?: string;
@@ -292,10 +294,58 @@ export class AttendanceReportsService {
     const from = this.parseDateOnly(query.from || today);
     const to = this.parseDateOnly(query.to || today);
 
-    const where = {
+    const sundayOnly =
+      query.sundayOnly === true || query.sundayOnly === 'true';
+    const sundayWorkStatus =
+      typeof query.sundayWorkStatus === 'string'
+        ? query.sundayWorkStatus.trim().toUpperCase()
+        : '';
+
+    const where: Record<string, unknown> = {
       date: { gte: from, lte: to },
       employee: empWhere,
+      ...(sundayWorkStatus === 'UNEXPECTED_PUNCH'
+        ? { isUnexpectedSundayPunch: true }
+        : {}),
     };
+
+    if ((sundayOnly || sundayWorkStatus === 'APPROVED' || sundayWorkStatus === 'UNAPPROVED') && this.prisma.$queryRaw) {
+      const sundayIds = await this.prisma.$queryRaw<Array<{ id: string }>>`
+        SELECT "id" FROM "Attendance" WHERE EXTRACT(DOW FROM "date") = 0
+      `;
+      const idSet = new Set(sundayIds.map((r) => r.id));
+      if (sundayWorkStatus === 'APPROVED' || sundayWorkStatus === 'UNAPPROVED') {
+        const candidates = await this.prisma.attendance.findMany({
+          where: { ...where, id: { in: Array.from(idSet) } },
+          select: { id: true, date: true, employee: { select: { departmentId: true } } },
+        });
+        const approvedProposals =
+          (await this.prisma.sundayWorkProposal?.findMany?.({
+            where: { status: 'APPROVED' },
+            select: {
+              date: true,
+              scope: true,
+              departments: { select: { departmentId: true } },
+            },
+          })) ?? [];
+        const filteredIds = candidates
+          .filter((c) => {
+            const iso = c.date.toISOString().slice(0, 10);
+            const deptId = c.employee?.departmentId;
+            const isApproved = approvedProposals.some(
+              (p) =>
+                p.date.toISOString().slice(0, 10) === iso &&
+                (p.scope === 'ALL_EMPLOYEES' ||
+                  (deptId && p.departments.some((d) => d.departmentId === deptId))),
+            );
+            return sundayWorkStatus === 'APPROVED' ? isApproved : !isApproved;
+          })
+          .map((c) => c.id);
+        where.id = { in: filteredIds };
+      } else {
+        where.id = { in: Array.from(idSet) };
+      }
+    }
 
     const [records, total] = await Promise.all([
       this.prisma.attendance.findMany({
@@ -393,10 +443,58 @@ export class AttendanceReportsService {
     const from = this.parseDateOnly(query.from || today);
     const to = this.parseDateOnly(query.to || today);
 
-    const where = {
+    const sundayOnly =
+      query.sundayOnly === true || query.sundayOnly === 'true';
+    const sundayWorkStatus =
+      typeof query.sundayWorkStatus === 'string'
+        ? query.sundayWorkStatus.trim().toUpperCase()
+        : '';
+
+    const where: Record<string, unknown> = {
       date: { gte: from, lte: to },
       employee: empWhere,
+      ...(sundayWorkStatus === 'UNEXPECTED_PUNCH'
+        ? { isUnexpectedSundayPunch: true }
+        : {}),
     };
+
+    if ((sundayOnly || sundayWorkStatus === 'APPROVED' || sundayWorkStatus === 'UNAPPROVED') && this.prisma.$queryRaw) {
+      const sundayIds = await this.prisma.$queryRaw<Array<{ id: string }>>`
+        SELECT "id" FROM "Attendance" WHERE EXTRACT(DOW FROM "date") = 0
+      `;
+      const idSet = new Set(sundayIds.map((r) => r.id));
+      if (sundayWorkStatus === 'APPROVED' || sundayWorkStatus === 'UNAPPROVED') {
+        const candidates = await this.prisma.attendance.findMany({
+          where: { ...where, id: { in: Array.from(idSet) } },
+          select: { id: true, date: true, employee: { select: { departmentId: true } } },
+        });
+        const approvedProposals =
+          (await this.prisma.sundayWorkProposal?.findMany?.({
+            where: { status: 'APPROVED' },
+            select: {
+              date: true,
+              scope: true,
+              departments: { select: { departmentId: true } },
+            },
+          })) ?? [];
+        const filteredIds = candidates
+          .filter((c) => {
+            const iso = c.date.toISOString().slice(0, 10);
+            const deptId = c.employee?.departmentId;
+            const isApproved = approvedProposals.some(
+              (p) =>
+                p.date.toISOString().slice(0, 10) === iso &&
+                (p.scope === 'ALL_EMPLOYEES' ||
+                  (deptId && p.departments.some((d) => d.departmentId === deptId))),
+            );
+            return sundayWorkStatus === 'APPROVED' ? isApproved : !isApproved;
+          })
+          .map((c) => c.id);
+        where.id = { in: filteredIds };
+      } else {
+        where.id = { in: Array.from(idSet) };
+      }
+    }
 
     const [records, total] = await Promise.all([
       this.prisma.attendance.findMany({
