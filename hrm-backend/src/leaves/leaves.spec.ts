@@ -1111,9 +1111,16 @@ describe('Leave Management', () => {
       } as never);
       const requester = { id: 'user-1', category: 'EMPLOYEE' } as any;
 
+      const futureDate = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Kolkata',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).format(new Date(Date.now() + 2 * 24 * 60 * 60 * 1000));
+
       await service.applyLeave(requester, {
-        startDate: '2027-01-15',
-        endDate: '2027-01-15',
+        startDate: futureDate,
+        endDate: futureDate,
         reason: 'Personal',
       });
 
@@ -1195,10 +1202,17 @@ describe('Leave Management', () => {
         actOnCurrentStep: vi.fn(),
       } as never);
 
+      const futureDate = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Kolkata',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).format(new Date(Date.now() + 2 * 24 * 60 * 60 * 1000));
+
       await expect(
         service.applyLeave(
           { id: 'user-1', category: 'EMPLOYEE' } as any,
-          { startDate: '2027-01-15', endDate: '2027-01-15', reason: 'Personal' },
+          { startDate: futureDate, endDate: futureDate, reason: 'Personal' },
         ),
       ).rejects.toThrow('Workflow init failed');
     });

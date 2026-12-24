@@ -15,6 +15,7 @@ export interface AuthenticatedUser {
   status: UserStatus;
   mustChangePassword: boolean;
   roles: string[];
+  departmentScopeIds?: string[];
 }
 
 export interface AuthenticatedRequest extends Request {

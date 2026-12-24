@@ -60,4 +60,7 @@ report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
 
 /generated/prisma
 
+hrm_db_before_leave_integration.dump
 
+# Local database backups
+*.dump

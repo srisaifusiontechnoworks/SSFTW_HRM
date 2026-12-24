@@ -1,0 +1,346 @@
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  Patch,
+  Post,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
+import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import type { AuthenticatedUser } from '../auth/auth.types.js';
+import { CurrentUser } from '../auth/decorators/current-user.decorator.js';
+import { Permissions } from '../auth/decorators/permissions.decorator.js';
+import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
+import { PermissionsGuard } from '../auth/guards/permissions.guard.js';
+import {
+  AssignEmployeeRotationDto,
+  AssignShiftDto,
+  BulkAssignShiftDto,
+  BulkCreateShiftChangeRequestDto,
+  CreateShiftChangeRequestDto,
+  CreateShiftDto,
+  CreateShiftRotationPatternDto,
+  CreateShiftSundayDeclarationDto,
+  ReviewShiftChangeRequestDto,
+  ReviewShiftSundayDeclarationDto,
+  UpdateShiftDto,
+  UpdateWeeklyScheduleDto,
+} from './dto/shift.dto.js';
+import { ShiftsService } from './shifts.service.js';
+
+@ApiTags('Shifts')
+@ApiBearerAuth()
+@Controller('shifts')
+@UseGuards(JwtAuthGuard, PermissionsGuard)
+export class ShiftsController {
+  constructor(private readonly shiftsService: ShiftsService) {}
+
+  @Get('me')
+  @Permissions('self_shift:read')
+  getMyShifts(@CurrentUser() user: AuthenticatedUser) {
+    return this.shiftsService.getMyShifts(user);
+  }
+
+  @Get()
+  @Permissions('shift:read')
+  listShifts(@Query('includeInactive') includeInactive?: string) {
+    return this.shiftsService.listShifts(includeInactive === 'true');
+  }
+
+  @Post()
+  @Permissions('shift:create')
+  createShift(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: CreateShiftDto,
+  ) {
+    return this.shiftsService.createShift(user, dto);
+  }
+
+  @Patch(':id')
+  @Permissions('shift:manage')
+  updateShift(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: UpdateShiftDto,
+  ) {
+    return this.shiftsService.updateShift(user, id, dto);
+  }
+
+  @Get('employees')
+  @Permissions('shift:read')
+  listAssignableEmployees(@CurrentUser() user: AuthenticatedUser) {
+    return this.shiftsService.listAssignableEmployees(user);
+  }
+
+  @Get('assignments')
+  @Permissions('shift:read')
+  listAssignments(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query('employeeId') employeeId?: string,
+    @Query('departmentId') departmentId?: string,
+    @Query('activeOnly') activeOnly?: string,
+  ) {
+    return this.shiftsService.listAssignments(
+      {
+        employeeId,
+        departmentId,
+        activeOnly: activeOnly === 'true',
+      },
+      user,
+    );
+  }
+
+  @Post('assignments')
+  @Permissions('shift:assign')
+  assignEmployeeShift(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: AssignShiftDto,
+  ) {
+    return this.shiftsService.assignEmployeeShift(user, dto);
+  }
+
+  @Post('assignments/bulk')
+  @Permissions('shift:assign')
+  bulkAssignShifts(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: BulkAssignShiftDto,
+  ) {
+    return this.shiftsService.bulkAssignShifts(user, dto);
+  }
+
+  @Get('alerts/missing')
+  @Permissions('shift:read')
+  listMissingAlerts(@CurrentUser() user: AuthenticatedUser) {
+    return this.shiftsService.syncAndListMissingAssignmentAlerts(user);
+  }
+
+  @Patch('alerts/missing/:id/acknowledge')
+  @Permissions('shift:assign')
+  acknowledgeMissingAlert(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+  ) {
+    return this.shiftsService.acknowledgeMissingAlert(user, id);
+  }
+
+  @Get('change-requests')
+  @Permissions('shift:read')
+  listChangeRequests(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query('status') status?: string,
+  ) {
+    return this.shiftsService.listChangeRequests(status, user);
+  }
+
+  @Post('change-requests')
+  @Permissions('shift:assign')
+  createChangeRequest(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: CreateShiftChangeRequestDto,
+  ) {
+    return this.shiftsService.createChangeRequest(user, dto);
+  }
+
+  @Post('change-requests/bulk')
+  @Permissions('shift:assign')
+  createBulkChangeRequests(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: BulkCreateShiftChangeRequestDto,
+  ) {
+    return this.shiftsService.createBulkChangeRequests(user, dto);
+  }
+
+  @Patch('change-requests/:id/ppc-approve')
+  @Permissions('shift:approve')
+  ppcApproveChangeRequest(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body()
+    dto: ReviewShiftChangeRequestDto & {
+      modifiedShiftId?: string;
+      effectiveFrom?: string;
+      effectiveTo?: string;
+      modificationReason?: string;
+    },
+  ) {
+    return this.shiftsService.ppcReviewChangeRequest(
+      user,
+      id,
+      'APPROVED',
+      dto?.remarks,
+      {
+        modifiedShiftId: dto?.modifiedShiftId,
+        effectiveFrom: dto?.effectiveFrom,
+        effectiveTo: dto?.effectiveTo,
+        modificationReason: dto?.modificationReason,
+      },
+    );
+  }
+
+  @Patch('change-requests/:id/ppc-reject')
+  @Permissions('shift:approve')
+  ppcRejectChangeRequest(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: ReviewShiftChangeRequestDto,
+  ) {
+    return this.shiftsService.ppcReviewChangeRequest(
+      user,
+      id,
+      'REJECTED',
+      dto?.remarks,
+    );
+  }
+
+  @Patch('change-requests/:id/hr-approve')
+  @Permissions('shift:approve')
+  hrApproveChangeRequest(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: ReviewShiftChangeRequestDto,
+  ) {
+    return this.shiftsService.hrReviewManagerChangeRequest(
+      user,
+      id,
+      'APPROVED',
+      dto?.remarks,
+    );
+  }
+
+  @Patch('change-requests/:id/hr-reject')
+  @Permissions('shift:approve')
+  hrRejectChangeRequest(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: ReviewShiftChangeRequestDto,
+  ) {
+    return this.shiftsService.hrReviewManagerChangeRequest(
+      user,
+      id,
+      'REJECTED',
+      dto?.remarks,
+    );
+  }
+
+  @Patch('change-requests/:id/executive-approve')
+  @Permissions('shift:approve')
+  executiveApproveChangeRequest(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: ReviewShiftChangeRequestDto,
+  ) {
+    return this.shiftsService.executiveReviewManagerChangeRequest(
+      user,
+      id,
+      'APPROVED',
+      dto?.remarks,
+    );
+  }
+
+  @Patch('change-requests/:id/executive-reject')
+  @Permissions('shift:approve')
+  executiveRejectChangeRequest(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: ReviewShiftChangeRequestDto,
+  ) {
+    return this.shiftsService.executiveReviewManagerChangeRequest(
+      user,
+      id,
+      'REJECTED',
+      dto?.remarks,
+    );
+  }
+
+  @Get('rotations')
+  @Permissions('shift:read')
+  listRotations() {
+    return this.shiftsService.listRotations();
+  }
+
+  @Post('rotations')
+  @Permissions('shift:manage')
+  createRotationPattern(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: CreateShiftRotationPatternDto,
+  ) {
+    return this.shiftsService.createRotationPattern(user, dto);
+  }
+
+  @Post('rotations/assign')
+  @Permissions('shift:assign')
+  assignEmployeeRotation(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: AssignEmployeeRotationDto,
+  ) {
+    return this.shiftsService.assignEmployeeRotation(user, dto);
+  }
+
+  @Get('weekly-schedule')
+  @Permissions('shift:read')
+  getWeeklySchedule() {
+    return this.shiftsService.getWeeklySchedule();
+  }
+
+  @Patch('weekly-schedule')
+  @Permissions('shift:manage')
+  updateWeeklySchedule(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: UpdateWeeklyScheduleDto,
+  ) {
+    return this.shiftsService.updateWeeklySchedule(user, dto);
+  }
+
+  @Get('sunday-declarations')
+  @Permissions('shift:read')
+  listSundayDeclarations() {
+    return this.shiftsService.listSundayDeclarations();
+  }
+
+  @Post('sunday-declarations')
+  @Permissions('shift:manage')
+  declareSundayWork(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: CreateShiftSundayDeclarationDto,
+  ) {
+    return this.shiftsService.declareSundayWork(user, dto);
+  }
+
+  @Patch('sunday-declarations/:id/approve')
+  @Permissions('shift:approve')
+  approveSundayDeclaration(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: ReviewShiftSundayDeclarationDto,
+  ) {
+    return this.shiftsService.reviewSundayDeclaration(
+      user,
+      id,
+      'APPROVED',
+      dto?.decisionReason,
+    );
+  }
+
+  @Patch('sunday-declarations/:id/reject')
+  @Permissions('shift:approve')
+  rejectSundayDeclaration(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: ReviewShiftSundayDeclarationDto,
+  ) {
+    return this.shiftsService.reviewSundayDeclaration(
+      user,
+      id,
+      'REJECTED',
+      dto?.decisionReason,
+    );
+  }
+
+  @Get('audit-logs')
+  @Permissions('shift:read')
+  listAuditLogs(@CurrentUser() user: AuthenticatedUser) {
+    return this.shiftsService.listAuditLogs(user);
+  }
+}

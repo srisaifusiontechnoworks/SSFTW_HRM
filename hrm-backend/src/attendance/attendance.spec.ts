@@ -9,6 +9,7 @@ import {
   AttendanceStatus,
   PunchSource,
   PunchType,
+  UserCategory,
   UserStatus,
 } from '../generated/prisma/client.js';
 import type { PrismaService } from '../prisma/prisma.service.js';
@@ -31,7 +32,10 @@ describe('AttendanceModule (Ingestion, Service, Audit, CSV)', () => {
       findUnique: ReturnType<typeof vi.fn>;
       create: ReturnType<typeof vi.fn>;
     };
-    auditLog: { create: ReturnType<typeof vi.fn> };
+    auditLog: {
+      create: ReturnType<typeof vi.fn>;
+      findMany: ReturnType<typeof vi.fn>;
+    };
     $transaction: ReturnType<typeof vi.fn>;
   };
 
@@ -63,6 +67,7 @@ describe('AttendanceModule (Ingestion, Service, Audit, CSV)', () => {
       },
       auditLog: {
         create: vi.fn().mockResolvedValue({ id: 'audit-1' }),
+        findMany: vi.fn().mockResolvedValue([]),
       },
       $transaction: vi.fn(async (arg: unknown) => {
         if (Array.isArray(arg)) return Promise.all(arg);
@@ -83,82 +88,90 @@ describe('AttendanceModule (Ingestion, Service, Audit, CSV)', () => {
     );
   });
 
-  it('records check-in and check-out punches', async () => {
-    const checkInTime = '2026-12-12T09:00:00.000Z';
-    const inRes = await attendanceService.checkIn({
-      employeeId: 'emp-1',
-      punchTime: checkInTime,
-    });
+  it('records self check-in and self check-out punches', async () => {
+    const inRes = await attendanceService.selfCheckIn('user-1');
     expect(inRes.punch.punchType).toBe(PunchType.CHECK_IN);
     expect(inRes.punch.source).toBe(PunchSource.MANUAL);
 
     prismaMock.attendance.findUnique.mockResolvedValueOnce({
       id: 'att-1',
       employeeId: 'emp-1',
-      checkIn: new Date(checkInTime),
+      checkIn: new Date(),
       checkOut: null,
     });
 
-    const outRes = await attendanceService.checkOut({
-      employeeId: 'emp-1',
-      punchTime: '2026-12-12T18:00:00.000Z',
-    });
+    const outRes = await attendanceService.selfCheckOut('user-1');
     expect(outRes.punch.punchType).toBe(PunchType.CHECK_OUT);
   });
 
-  it('rejects duplicate check-in (409) and check-out without check-in (400)', async () => {
+  it('rejects duplicate self check-in (409) and self check-out without check-in (400)', async () => {
     prismaMock.attendance.findUnique.mockResolvedValueOnce({
       id: 'att-1',
       employeeId: 'emp-1',
-      checkIn: new Date('2026-12-12T09:00:00.000Z'),
+      checkIn: new Date(),
     });
-    await expect(
-      attendanceService.checkIn({
-        employeeId: 'emp-1',
-        punchTime: '2026-12-12T09:30:00.000Z',
-      }),
-    ).rejects.toThrow(ConflictException);
+    await expect(attendanceService.selfCheckIn('user-1')).rejects.toThrow(
+      ConflictException,
+    );
 
     prismaMock.attendance.findUnique.mockResolvedValueOnce(null);
-    await expect(
-      attendanceService.checkOut({
-        employeeId: 'emp-1',
-        punchTime: '2026-12-12T18:00:00.000Z',
-      }),
-    ).rejects.toThrow(BadRequestException);
+    await expect(attendanceService.selfCheckOut('user-1')).rejects.toThrow(
+      BadRequestException,
+    );
   });
 
-  it('rejects missing employee (404) and INACTIVE/SUSPENDED employee (403)', async () => {
+  it('rejects missing employee (404) and INACTIVE/SUSPENDED employee (403) on self check-in', async () => {
     prismaMock.employee.findUnique.mockResolvedValueOnce(null);
-    await expect(
-      attendanceService.checkIn({ employeeId: 'missing' }),
-    ).rejects.toThrow(NotFoundException);
+    await expect(attendanceService.selfCheckIn('missing')).rejects.toThrow(
+      NotFoundException,
+    );
 
-    prismaMock.employee.findUnique.mockResolvedValueOnce({
+    prismaMock.employee.findUnique.mockResolvedValue({
       id: 'emp-2',
       employeeCode: 'DEV004',
       user: { status: UserStatus.INACTIVE },
     });
-    await expect(
-      attendanceService.checkIn({ employeeId: 'emp-2' }),
-    ).rejects.toThrow(ForbiddenException);
+    await expect(attendanceService.selfCheckIn('user-2')).rejects.toThrow(
+      ForbiddenException,
+    );
   });
 
-  it('creates manual attendance and records AuditLog on correction', async () => {
-    const created = await attendanceService.createManual(
-      {
-        employeeId: 'emp-1',
-        date: '2026-12-12',
-        status: AttendanceStatus.PRESENT,
-      },
+  it('blocks generic checkIn, checkOut, and createManual on behalf of others (403) and records AuditLog on correction', async () => {
+    await expect(
+      attendanceService.checkIn({ employeeId: 'emp-1' }),
+    ).rejects.toThrow(ForbiddenException);
+    await expect(
+      attendanceService.checkOut({ employeeId: 'emp-1' }),
+    ).rejects.toThrow(ForbiddenException);
+    await expect(
+      attendanceService.createManual(
+        {
+          employeeId: 'emp-1',
+          date: '2026-12-12',
+          status: AttendanceStatus.PRESENT,
+        },
+        'hr-user-1',
+      ),
+    ).rejects.toThrow(ForbiddenException);
+
+    prismaMock.attendance.findUnique.mockResolvedValueOnce({
+      id: 'att-1',
+      employeeId: 'emp-1',
+      status: AttendanceStatus.ABSENT,
+      notes: null,
+      employee: { departmentId: 'dept-1' },
+    });
+    const updated = await attendanceService.correctAttendance(
+      'att-1',
+      { status: AttendanceStatus.PRESENT, notes: 'Verified' },
       'hr-user-1',
     );
-    expect(created.id).toBe('att-1');
+    expect(updated.id).toBe('att-1');
     expect(prismaMock.auditLog.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
           userId: 'hr-user-1',
-          action: 'ATTENDANCE_MANUAL_CREATE',
+          action: 'ATTENDANCE_CORRECTION',
         }),
       }),
     );
@@ -235,13 +248,19 @@ describe('AttendanceModule (Ingestion, Service, Audit, CSV)', () => {
     });
   });
 
-  it('scopes MANAGER findAll, findOne, findByEmployee, and getDailySummary to UserDepartmentScope', async () => {
-    (prismaMock as Record<string, unknown>).userDepartmentScope = {
-      findMany: vi.fn().mockResolvedValue([{ departmentId: 'dept-prod' }]),
+  it('enforces Supervisor department scope on attendance list, detail, manual create, and correction', async () => {
+    const supervisor = {
+      id: 'sup-1',
+      username: 'sup1',
+      email: null,
+      category: UserCategory.SUPERVISOR,
+      status: UserStatus.ACTIVE,
+      mustChangePassword: false,
+      roles: ['SUPERVISOR'],
+      departmentScopeIds: ['dept-prod'],
     };
-    const mgrUser = { id: 'u-mgr-prod', category: 'MANAGER' } as never;
 
-    await attendanceService.findAll({}, mgrUser);
+    await attendanceService.findAll({}, supervisor);
     expect(prismaMock.attendance.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
@@ -250,49 +269,58 @@ describe('AttendanceModule (Ingestion, Service, Audit, CSV)', () => {
       }),
     );
 
-    // Cross-department attendance detail -> ForbiddenException
     prismaMock.attendance.findUnique.mockResolvedValueOnce({
-      id: 'att-qual',
-      employee: { department: { id: 'dept-qual', name: 'Quality' } },
-      punches: [],
+      id: 'att-hr',
+      employee: { departmentId: 'dept-hr' },
     });
     await expect(
-      attendanceService.findOne('att-qual', mgrUser),
-    ).rejects.toThrow('Access denied outside your assigned department scope');
+      attendanceService.findOne('att-hr', supervisor),
+    ).rejects.toThrow(ForbiddenException);
 
-    // Cross-department findByEmployee -> ForbiddenException
     prismaMock.employee.findUnique.mockResolvedValueOnce({
-      id: 'emp-qual',
-      departmentId: 'dept-qual',
+      id: 'emp-hr',
+      departmentId: 'dept-hr',
+      user: { status: UserStatus.ACTIVE },
     });
     await expect(
-      attendanceService.findByEmployee('emp-qual', {}, mgrUser),
-    ).rejects.toThrow('Access denied outside your assigned department scope');
+      attendanceService.createManual(
+        { employeeId: 'emp-hr', date: '2026-12-16' },
+        supervisor.id,
+        supervisor,
+      ),
+    ).rejects.toThrow(ForbiddenException);
 
-    // Daily summary filters query by manager department scope
-    prismaMock.attendance.findMany.mockResolvedValueOnce([
-      {
-        status: AttendanceStatus.PRESENT,
-        employee: { department: { id: 'dept-prod', name: 'Production' } },
-      },
-    ]);
-    await attendanceService.getDailySummary('2026-12-12', mgrUser);
-    expect(prismaMock.attendance.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: expect.objectContaining({
-          employee: { departmentId: { in: ['dept-prod'] } },
-        }),
-      }),
-    );
-
-    // Empty department scope -> ForbiddenException
-    (
-      (prismaMock as Record<string, unknown>).userDepartmentScope as {
-        findMany: ReturnType<typeof vi.fn>;
-      }
-    ).findMany.mockResolvedValueOnce([]);
+    prismaMock.attendance.findUnique.mockResolvedValueOnce({
+      id: 'att-hr',
+      employee: { departmentId: 'dept-hr' },
+    });
     await expect(
-      attendanceService.getDailySummary('2026-12-12', mgrUser),
-    ).rejects.toThrow('Manager has no assigned department scope');
+      attendanceService.correctAttendance(
+        'att-hr',
+        { status: AttendanceStatus.PRESENT },
+        supervisor.id,
+        supervisor,
+      ),
+    ).rejects.toThrow(ForbiddenException);
+
+    prismaMock.employee.findUnique.mockResolvedValueOnce({
+      id: 'emp-hr',
+      employeeCode: 'HR001',
+      departmentId: 'dept-hr',
+      user: { status: UserStatus.ACTIVE },
+    });
+    await expect(
+      attendanceService.checkIn({ employeeId: 'emp-hr' }, supervisor),
+    ).rejects.toThrow(ForbiddenException);
+
+    prismaMock.employee.findUnique.mockResolvedValueOnce({
+      id: 'emp-hr',
+      employeeCode: 'HR001',
+      departmentId: 'dept-hr',
+      user: { status: UserStatus.ACTIVE },
+    });
+    await expect(
+      attendanceService.checkOut({ employeeId: 'emp-hr' }, supervisor),
+    ).rejects.toThrow(ForbiddenException);
   });
 });

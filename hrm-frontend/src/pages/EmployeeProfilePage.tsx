@@ -32,8 +32,14 @@ import { DocumentPreviewModal } from '../components/employees/DocumentPreviewMod
 import { DocumentUploadModal } from '../components/employees/DocumentUploadModal';
 import { GuardianFormModal } from '../components/employees/GuardianFormModal';
 import { IdentityFormModal } from '../components/employees/IdentityFormModal';
+import {
+  changeUserRole,
+  fetchSystemRoles,
+  type SystemRoleOption,
+} from '../api/users';
 import { useAuth } from '../context/AuthContext';
 import { overtimeApi } from '../api/overtime';
+import { formatIstTime } from '../utils/time';
 
 const PROFILE_TABS = [
   'Overview',
@@ -54,7 +60,7 @@ type ProfileTab = (typeof PROFILE_TABS)[number];
 
 export function EmployeeProfilePage() {
   const { id } = useParams<{ id: string }>();
-  const { user } = useAuth();
+  const { user, hasPermission, refreshUser } = useAuth();
   const [otEligible, setOtEligible] = useState<boolean>(false);
   const [otEligReason, setOtEligReason] = useState('');
   const [otEligSaving, setOtEligSaving] = useState(false);
@@ -63,6 +69,20 @@ export function EmployeeProfilePage() {
     user?.category === 'CEO' ||
     user?.category === 'CIO' ||
     user?.category === 'HR';
+  const canManageEmployees = hasPermission('employee:manage');
+  const [roles, setRoles] = useState<SystemRoleOption[]>([]);
+  const [selectedRoleCode, setSelectedRoleCode] = useState('');
+  const [roleReason, setRoleReason] = useState('');
+  const [roleSaving, setRoleSaving] = useState(false);
+  const [roleMsg, setRoleMsg] = useState<string | null>(null);
+  const [roleErr, setRoleErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!canManageEmployees) return;
+    fetchSystemRoles()
+      .then((list) => setRoles(list))
+      .catch(() => {});
+  }, [canManageEmployees]);
   const [employee, setEmployee] = useState<EmployeeRecord | null>(null);
   const [activeTab, setActiveTab] = useState<ProfileTab>('Overview');
   const [loading, setLoading] = useState(true);
@@ -343,17 +363,73 @@ export function EmployeeProfilePage() {
               <Info label="Department" value={employee.department?.name ?? '—'} />
               <Info
                 label="Designation"
-              value={employee.designationRef?.name ?? employee.designation}
-            />
-            <Info
-              label="Employment Type"
-              value={employee.employmentType ?? 'FULL_TIME'}
-            />
-            <Info label="Employment Status" value={employee.employmentStatus} />
-            <Info label="Joining Date" value={employee.hireDate.slice(0, 10)} />
-            <Info label="Username" value={employee.user.username} />
-            <Info label="Account Status" value={employee.user.status} />
-          </div>
+                value={employee.designationRef?.name ?? employee.designation}
+              />
+              <Info
+                label="Employment Type"
+                value={employee.employmentType ?? 'FULL_TIME'}
+              />
+              <Info label="Employment Status" value={employee.employmentStatus} />
+              <Info label="Joining Date" value={employee.hireDate.slice(0, 10)} />
+              <Info label="Username" value={employee.user.username} />
+              <Info label="Account Status" value={employee.user.status} />
+            </div>
+
+            {canManageEmployees && employee.user?.id && employee.user.id !== user?.id && (
+              <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-4 space-y-3">
+                <h3 className="text-sm font-semibold text-zinc-900">
+                  System Role & Promotion (RBAC)
+                </h3>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <select
+                    value={selectedRoleCode}
+                    onChange={(e) => setSelectedRoleCode(e.target.value)}
+                    className="rounded border border-zinc-300 bg-white px-2.5 py-1.5 text-sm"
+                  >
+                    <option value="">Select New System Role...</option>
+                    {roles.map((r) => (
+                      <option key={r.id} value={r.code}>
+                        {r.name} ({r.code})
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="text"
+                    placeholder="Reason for role change / promotion"
+                    value={roleReason}
+                    onChange={(e) => setRoleReason(e.target.value)}
+                    className="rounded border border-zinc-300 bg-white px-2.5 py-1.5 text-sm"
+                  />
+                  <button
+                    type="button"
+                    disabled={roleSaving || !selectedRoleCode}
+                    onClick={async () => {
+                      setRoleSaving(true);
+                      setRoleMsg(null);
+                      setRoleErr(null);
+                      try {
+                        await changeUserRole(employee.user.id, {
+                          roleCode: selectedRoleCode,
+                          reason: roleReason.trim() || undefined,
+                        });
+                        setRoleMsg('System role updated successfully.');
+                        setRoleReason('');
+                        await refreshUser();
+                      } catch {
+                        setRoleErr('Failed to update system role.');
+                      } finally {
+                        setRoleSaving(false);
+                      }
+                    }}
+                    className="rounded bg-zinc-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-zinc-800 disabled:opacity-50"
+                  >
+                    {roleSaving ? 'Updating...' : 'Update System Role'}
+                  </button>
+                </div>
+                {roleMsg && <div className="text-xs text-emerald-700">{roleMsg}</div>}
+                {roleErr && <div className="text-xs text-red-700">{roleErr}</div>}
+              </div>
+            )}
           {canManageOtEligibility && (
             <div className="rounded-xl border border-[#E5EAF0] bg-slate-50 p-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1111,10 +1187,10 @@ export function EmployeeProfilePage() {
                           {row.date.slice(0, 10)}
                         </td>
                         <td className="py-2 pr-4 text-zinc-600">
-                          {row.checkIn ? row.checkIn.slice(11, 19) : '—'}
+                          {formatIstTime(row.checkIn)}
                         </td>
                         <td className="py-2 pr-4 text-zinc-600">
-                          {row.checkOut ? row.checkOut.slice(11, 19) : '—'}
+                          {formatIstTime(row.checkOut)}
                         </td>
                         <td className="py-2 font-medium text-zinc-800">
                           {row.status}

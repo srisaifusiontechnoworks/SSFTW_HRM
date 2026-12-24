@@ -4,9 +4,11 @@ import { EmployeeLayout } from './components/layout/EmployeeLayout';
 import { ManagerLayout } from './components/layout/ManagerLayout';
 import { ProductionOpsLayout } from './components/layout/ProductionOpsLayout';
 import { NAV_ITEMS } from './components/layout/Sidebar';
-import { AuthProvider } from './context/AuthContext';
+import { AuthProvider, useAuth } from './context/AuthContext';
 import { I18nProvider } from './i18n/I18nContext';
 import { AttendancePage } from './pages/AttendancePage';
+import { ShiftManagementPage } from './pages/ShiftManagementPage';
+import { EmployeeShiftsPage } from './pages/employee/shifts/EmployeeShiftsPage';
 import { CreateEmployeePage } from './pages/CreateEmployeePage';
 import { DashboardPage } from './pages/DashboardPage';
 import { DepartmentsPage } from './pages/DepartmentsPage';
@@ -32,9 +34,21 @@ import { SupervisorAllocationPage } from './pages/supervisor/requests/Supervisor
 import { SupervisorAttendancePage } from './pages/supervisor/attendance/SupervisorAttendancePage';
 import { SupervisorDashboardPage } from './pages/supervisor/dashboard/SupervisorDashboardPage';
 import { SupervisorIssuesPage } from './pages/supervisor/requests/SupervisorIssuesPage';
+import { SupervisorLeavePage } from './pages/supervisor/leave/SupervisorLeavePage';
 import { SupervisorMachinesPage } from './pages/supervisor/requests/SupervisorMachinesPage';
 import { SupervisorProductionPage } from './pages/supervisor/requests/SupervisorProductionPage';
 import { SupervisorTeamPage } from './pages/supervisor/team/SupervisorTeamPage';
+
+function ShiftsRouteDispatcher() {
+  const { user } = useAuth();
+  if (user?.category === 'PPC' || user?.category === 'SUPERVISOR') {
+    return <Navigate to="/supervisor/shifts" replace />;
+  }
+  if (user?.category === 'MANAGER') {
+    return <Navigate to="/manager/shifts" replace />;
+  }
+  return <ShiftManagementPage />;
+}
 
 export function App() {
   return (
@@ -58,7 +72,7 @@ export function App() {
             />
             <Route
               path="shifts"
-              element={<ModulePlaceholderPage title="My Shifts" owner="Developer 2" />}
+              element={<EmployeeShiftsPage />}
             />
             <Route
               path="overtime"
@@ -91,7 +105,7 @@ export function App() {
             <Route path="attendance" element={<SupervisorAttendancePage />} />
             <Route
               path="shifts"
-              element={<ModulePlaceholderPage title="Shift Management" owner="Developer 2" />}
+              element={<ShiftManagementPage />}
             />
             <Route
               path="overtime"
@@ -118,9 +132,10 @@ export function App() {
             <Route path="team" element={<SupervisorTeamPage />} />
             <Route path="team/:id" element={<EmployeeProfilePage />} />
             <Route path="attendance" element={<SupervisorAttendancePage />} />
+            <Route path="leave" element={<SupervisorLeavePage />} />
             <Route
               path="shifts"
-              element={<ModulePlaceholderPage title="Shift Management" owner="Developer 2" />}
+              element={<ShiftManagementPage />}
             />
             <Route
               path="overtime"
@@ -159,6 +174,24 @@ export function App() {
               <Route path="/departments" element={<DepartmentsPage />} />
               <Route path="/designations" element={<DesignationsPage />} />
               <Route path="/attendance" element={<AttendancePage />} />
+            </Route>
+            <Route
+              element={
+                <RoleRoute
+                  allowedCategories={[
+                    'PPC',
+                    'MANAGER',
+                    'SUPERVISOR',
+                    'HR',
+                    'CEO',
+                    'CIO',
+                  ]}
+                >
+                  <AppLayout />
+                </RoleRoute>
+              }
+            >
+              <Route path="/shifts" element={<ShiftsRouteDispatcher />} />
             </Route>
             <Route
               path="/leave"
@@ -221,6 +254,7 @@ export function App() {
                 item.path !== '/departments' &&
                 item.path !== '/designations' &&
                 item.path !== '/attendance' &&
+                item.path !== '/shifts' &&
                 item.path !== '/leave',
             ).map((item) => (
               <Route

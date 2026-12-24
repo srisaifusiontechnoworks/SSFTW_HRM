@@ -56,6 +56,13 @@ export class AuthController {
     return this.authService.login(body?.username, body?.password);
   }
 
+  @Post('refresh')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Refresh JWT access token using refresh token' })
+  refresh(@Body() body: { refreshToken: string }) {
+    return this.authService.refresh(body?.refreshToken);
+  }
+
   @Post('change-password')
   @HttpCode(HttpStatus.OK)
   @UseGuards(JwtAuthGuard)

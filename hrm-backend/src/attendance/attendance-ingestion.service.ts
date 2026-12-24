@@ -5,10 +5,14 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import type { AuthenticatedUser } from '../auth/auth.types.js';
 import {
   AttendanceStatus,
   PunchSource,
   PunchType,
+  SundayWorkScope,
+  SundayWorkStatus,
+  UserCategory,
   UserStatus,
 } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -37,7 +41,7 @@ export class AttendanceIngestionService {
    * Device-independent punch ingestion used by manual check-in/out, CSV import,
    * and future biometric (e.g. ZKTeco) adapters.
    */
-  async ingestPunch(event: NormalizedPunchEvent) {
+  async ingestPunch(event: NormalizedPunchEvent, actor?: AuthenticatedUser) {
     if (!event.employeeId && !event.employeeCode) {
       throw new BadRequestException('employeeId or employeeCode is required');
     }
@@ -53,6 +57,7 @@ export class AttendanceIngestionService {
       select: {
         id: true,
         employeeCode: true,
+        departmentId: true,
         user: {
           select: {
             status: true,
@@ -65,6 +70,19 @@ export class AttendanceIngestionService {
       throw new NotFoundException('Employee not found');
     }
 
+    if (actor?.category === UserCategory.SUPERVISOR) {
+      const scopeIds = actor.departmentScopeIds ?? [];
+      if (
+        scopeIds.length === 0 ||
+        !employee.departmentId ||
+        !scopeIds.includes(employee.departmentId)
+      ) {
+        throw new ForbiddenException(
+          'Access denied outside assigned department scope',
+        );
+      }
+    }
+
     if (employee.user.status !== UserStatus.ACTIVE) {
       throw new ForbiddenException(
         'Cannot record attendance for an INACTIVE or SUSPENDED employee',
@@ -72,8 +90,33 @@ export class AttendanceIngestionService {
     }
 
     const dateOnly = normalizeUtcDate(event.punchTime);
+    const isSunday = dateOnly.getUTCDay() === 0;
 
     return this.prisma.$transaction(async (tx) => {
+      let isUnexpectedSundayPunch = false;
+      if (isSunday && tx.sundayWorkProposal?.findFirst) {
+        const approvedSunday = await tx.sundayWorkProposal.findFirst({
+          where: {
+            date: dateOnly,
+            status: SundayWorkStatus.APPROVED,
+            OR: [
+              { scope: SundayWorkScope.ALL_EMPLOYEES },
+              ...(employee.departmentId
+                ? [
+                    {
+                      scope: SundayWorkScope.SELECTED_DEPARTMENTS,
+                      departments: { some: { departmentId: employee.departmentId } },
+                    },
+                  ]
+                : []),
+            ],
+          },
+          select: { id: true },
+        });
+        isUnexpectedSundayPunch = !approvedSunday;
+      } else if (isSunday) {
+        isUnexpectedSundayPunch = true;
+      }
       let attendance = await tx.attendance.findUnique({
         where: {
           employeeId_date: {
@@ -97,8 +140,10 @@ export class AttendanceIngestionService {
         throw new ConflictException('Duplicate attendance punch');
       }
 
+      const allowRepeatedDev = process.env.NODE_ENV !== 'production';
+
       if (event.punchType === PunchType.CHECK_IN) {
-        if (attendance?.checkIn) {
+        if (attendance?.checkIn && (!allowRepeatedDev || !attendance.checkOut)) {
           throw new ConflictException(
             'Employee has already checked in for this date',
           );
@@ -111,16 +156,31 @@ export class AttendanceIngestionService {
               date: dateOnly,
               checkIn: event.punchTime,
               status: AttendanceStatus.PRESENT,
+              ...(isUnexpectedSundayPunch
+                ? {
+                    isUnexpectedSundayPunch: true,
+                    notes:
+                      event.notes ??
+                      '[Unexpected Sunday Punch - Review Required]',
+                  }
+                : {}),
             },
           });
         } else {
           attendance = await tx.attendance.update({
             where: { id: attendance.id },
-            data: { checkIn: event.punchTime },
+            data: {
+              checkOut: null,
+              ...(isUnexpectedSundayPunch ? { isUnexpectedSundayPunch: true } : {}),
+            },
           });
         }
       } else {
-        if (!attendance || !attendance.checkIn) {
+        if (
+          !attendance ||
+          !attendance.checkIn ||
+          (allowRepeatedDev && attendance.checkOut)
+        ) {
           throw new BadRequestException(
             'Cannot check out without a valid check-in for this date',
           );

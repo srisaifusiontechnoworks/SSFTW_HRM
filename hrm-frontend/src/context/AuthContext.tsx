@@ -5,7 +5,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { apiClient, TOKEN_STORAGE_KEY } from '../api/client';
+import { apiClient, REFRESH_TOKEN_STORAGE_KEY, TOKEN_STORAGE_KEY } from '../api/client';
 
 export interface AuthUser {
   id: string;
@@ -31,6 +31,7 @@ interface AuthContextValue {
   token: string | null;
   isLoading: boolean;
   hasPermission: (code: string) => boolean;
+  refreshUser: () => Promise<void>;
   login: (username: string, password: string) => Promise<void>;
   logout: () => void;
 }
@@ -77,17 +78,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [token]);
 
   const login = async (username: string, password: string) => {
-    const res = await apiClient.post<{ accessToken: string; user: AuthUser }>(
-      '/auth/login',
-      { username, password },
-    );
+    const res = await apiClient.post<{
+      accessToken: string;
+      refreshToken?: string;
+      user: AuthUser;
+    }>('/auth/login', { username, password });
     localStorage.setItem(TOKEN_STORAGE_KEY, res.data.accessToken);
+    if (res.data.refreshToken) {
+      localStorage.setItem(REFRESH_TOKEN_STORAGE_KEY, res.data.refreshToken);
+    }
     setToken(res.data.accessToken);
     setUser(res.data.user);
   };
 
   const logout = () => {
     localStorage.removeItem(TOKEN_STORAGE_KEY);
+    localStorage.removeItem(REFRESH_TOKEN_STORAGE_KEY);
     setToken(null);
     setUser(null);
   };
@@ -95,9 +101,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const hasPermission = (code: string) =>
     user?.effectivePermissions?.includes(code) ?? false;
 
+  const refreshUser = async () => {
+    if (!token) return;
+    const res = await apiClient.get<AuthUser>('/auth/me', {
+      headers: { 'Cache-Control': 'no-cache', Pragma: 'no-cache' },
+    });
+    setUser(res.data);
+  };
+
   return (
     <AuthContext.Provider
-      value={{ user, token, isLoading, hasPermission, login, logout }}
+      value={{ user, token, isLoading, hasPermission, refreshUser, login, logout }}
     >
       {children}
     </AuthContext.Provider>

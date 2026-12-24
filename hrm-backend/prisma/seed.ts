@@ -59,6 +59,54 @@ const PERMISSIONS: PermissionSeed[] = [
     description: 'Create and update employee records',
   },
   {
+    code: 'employee_identity:read',
+    resource: 'employee_identity',
+    action: 'read',
+    description: 'View masked employee identity details',
+  },
+  {
+    code: 'employee_identity:manage',
+    resource: 'employee_identity',
+    action: 'manage',
+    description: 'Create and update employee identity details',
+  },
+  {
+    code: 'employee_identity:read_unmasked',
+    resource: 'employee_identity',
+    action: 'read_unmasked',
+    description: 'View unmasked employee identity numbers (audited)',
+  },
+  {
+    code: 'employee_identity:verify',
+    resource: 'employee_identity',
+    action: 'verify',
+    description: 'Verify or reject employee identity records',
+  },
+  {
+    code: 'employee_document:read',
+    resource: 'employee_document',
+    action: 'read',
+    description: 'View employee document metadata',
+  },
+  {
+    code: 'employee_document:upload',
+    resource: 'employee_document',
+    action: 'upload',
+    description: 'Upload employee documents',
+  },
+  {
+    code: 'employee_document:download',
+    resource: 'employee_document',
+    action: 'download',
+    description: 'Download or preview employee documents',
+  },
+  {
+    code: 'employee_document:manage',
+    resource: 'employee_document',
+    action: 'manage',
+    description: 'Update metadata and delete employee documents',
+  },
+  {
     code: 'attendance:read',
     resource: 'attendance',
     action: 'read',
@@ -155,6 +203,12 @@ const PERMISSIONS: PermissionSeed[] = [
     description: 'View own attendance history',
   },
   {
+    code: 'self_attendance:punch',
+    resource: 'self_attendance',
+    action: 'punch',
+    description: 'Record own personal check-in and check-out',
+  },
+  {
     code: 'self_leave:create',
     resource: 'self_leave',
     action: 'create',
@@ -187,8 +241,18 @@ const ROLES: RoleSeed[] = [
       'company_reports:read',
       'employee:read',
       'employee:manage',
+      'employee_identity:read',
+      'employee_identity:manage',
+      'employee_identity:read_unmasked',
+      'employee_identity:verify',
+      'employee_document:read',
+      'employee_document:upload',
+      'employee_document:download',
+      'employee_document:manage',
       'attendance:read',
       'attendance:manage',
+      'self_attendance:read',
+      'self_attendance:punch',
       'leave:read',
       'leave:approve',
       'payroll:read',
@@ -210,8 +274,20 @@ const ROLES: RoleSeed[] = [
     permissions: [
       'employee:read',
       'employee:manage',
+      'employee_identity:read',
+      'employee_identity:manage',
+      'employee_identity:read_unmasked',
+      'employee_identity:verify',
+      'employee_document:read',
+      'employee_document:upload',
+      'employee_document:download',
+      'employee_document:manage',
       'leave:read',
       'leave:approve',
+      'attendance:read',
+      'department:read',
+      'self_attendance:read',
+      'self_attendance:punch',
     ],
   },
   {
@@ -245,12 +321,26 @@ const ROLES: RoleSeed[] = [
     ],
   },
   {
+    code: 'SUPERVISOR',
+    name: 'Supervisor',
+    description:
+      'Read assigned team employees, team attendance, and authorized department information',
+    permissions: [
+      'employee:read',
+      'attendance:read',
+      'department:read',
+      'self_attendance:read',
+      'self_attendance:punch',
+    ],
+  },
+  {
     code: 'EMPLOYEE_SELF_SERVICE',
     name: 'Employee Self-Service',
     description: 'Access own profile, attendance, leave requests, and payslips',
     permissions: [
       'self_profile:read',
       'self_attendance:read',
+      'self_attendance:punch',
       'self_leave:create',
       'self_leave:read',
       'self_payslip:read',
@@ -300,6 +390,7 @@ async function main(): Promise<void> {
 
     // 2. Upsert all built-in roles and their RolePermission mappings
     let ceoRoleId: string | null = null;
+    let employeeSelfServiceRoleId: string | null = null;
     for (const role of ROLES) {
       const roleRecord = await prisma.role.upsert({
         where: { code: role.code },
@@ -318,6 +409,9 @@ async function main(): Promise<void> {
 
       if (role.code === 'CEO') {
         ceoRoleId = roleRecord.id;
+      }
+      if (role.code === 'EMPLOYEE_SELF_SERVICE') {
+        employeeSelfServiceRoleId = roleRecord.id;
       }
 
       for (const permCode of role.permissions) {
@@ -379,6 +473,35 @@ async function main(): Promise<void> {
       },
     });
 
+    // 3b. Backfill EMPLOYEE_SELF_SERVICE role for existing EMPLOYEE users
+    let employeeBackfillCount = 0;
+    if (employeeSelfServiceRoleId) {
+      const employeeUsers = await prisma.user.findMany({
+        where: { category: UserCategory.EMPLOYEE },
+        select: { id: true },
+      });
+
+      for (const empUser of employeeUsers) {
+        const existingRole = await prisma.userRole.findUnique({
+          where: {
+            userId_roleId: {
+              userId: empUser.id,
+              roleId: employeeSelfServiceRoleId,
+            },
+          },
+        });
+        if (!existingRole) {
+          await prisma.userRole.create({
+            data: {
+              userId: empUser.id,
+              roleId: employeeSelfServiceRoleId,
+            },
+          });
+          employeeBackfillCount += 1;
+        }
+      }
+    }
+
     // 4. Upsert initial departments idempotently
     const initialDepartments = [
       { code: 'HR', name: 'HR', description: 'Human Resources Department' },
@@ -420,7 +543,7 @@ async function main(): Promise<void> {
       ]);
 
     console.log(
-      `Seed completed: roles=${roleCount}, permissions=${permissionCount}, rolePermissions=${mappingCount}, ceoUsers=${ceoCount}, departments=${deptCount}`,
+      `Seed completed: roles=${roleCount}, permissions=${permissionCount}, rolePermissions=${mappingCount}, ceoUsers=${ceoCount}, departments=${deptCount}, employeeBackfilled=${employeeBackfillCount}`,
     );
   } finally {
     await prisma.$disconnect();

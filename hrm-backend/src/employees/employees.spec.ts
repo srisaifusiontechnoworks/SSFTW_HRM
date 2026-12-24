@@ -12,6 +12,8 @@ import { EmployeesService } from './employees.service.js';
 describe('EmployeesService (Phase 6.1 Provisioning)', () => {
   let employeesService: EmployeesService;
   let prismaMock: {
+    role: { findUnique: ReturnType<typeof vi.fn> };
+    userRole: { upsert: ReturnType<typeof vi.fn> };
     employee: {
       findUnique: ReturnType<typeof vi.fn>;
       findUniqueOrThrow: ReturnType<typeof vi.fn>;
@@ -28,11 +30,43 @@ describe('EmployeesService (Phase 6.1 Provisioning)', () => {
     };
     department: { findUnique: ReturnType<typeof vi.fn> };
     designation: { findUnique: ReturnType<typeof vi.fn> };
+    systemSetting: { findUnique: ReturnType<typeof vi.fn> };
+    auditLog: { create: ReturnType<typeof vi.fn> };
+    employeeGuardian: {
+      findMany: ReturnType<typeof vi.fn>;
+      findUnique: ReturnType<typeof vi.fn>;
+      findFirst: ReturnType<typeof vi.fn>;
+      create: ReturnType<typeof vi.fn>;
+      update: ReturnType<typeof vi.fn>;
+      delete: ReturnType<typeof vi.fn>;
+    };
+    $queryRaw: ReturnType<typeof vi.fn>;
     $transaction: ReturnType<typeof vi.fn>;
   };
 
   beforeEach(() => {
+    let seqCounter = 1000;
     prismaMock = {
+      role: {
+        findUnique: vi.fn().mockResolvedValue({
+          id: 'role-ess',
+          code: 'EMPLOYEE_SELF_SERVICE',
+        }),
+      },
+      employeeGuardian: {
+        findMany: vi.fn().mockResolvedValue([]),
+        findUnique: vi.fn().mockResolvedValue(null),
+        findFirst: vi.fn().mockResolvedValue(null),
+        create: vi.fn(),
+        update: vi.fn(),
+        delete: vi.fn(),
+      },
+      userRole: {
+        upsert: vi.fn().mockResolvedValue({
+          userId: 'user-1',
+          roleId: 'role-ess',
+        }),
+      },
       employee: {
         findUnique: vi.fn().mockResolvedValue(null),
         findUniqueOrThrow: vi.fn().mockResolvedValue({
@@ -98,13 +132,28 @@ describe('EmployeesService (Phase 6.1 Provisioning)', () => {
           name: 'Operator',
         }),
       },
+      systemSetting: {
+        findUnique: vi.fn().mockResolvedValue(null),
+      },
+      auditLog: {
+        create: vi.fn().mockResolvedValue({ id: 'audit-1' }),
+      },
+      $queryRaw: vi.fn(async () => {
+        seqCounter += 1;
+        return [{ nextval: BigInt(seqCounter) }];
+      }),
       $transaction: vi.fn(async (arg: unknown) => {
         if (Array.isArray(arg)) {
           return Promise.all(arg);
         }
         return (arg as (tx: unknown) => Promise<unknown>)({
+          role: prismaMock.role,
+          userRole: prismaMock.userRole,
           user: prismaMock.user,
           employee: prismaMock.employee,
+          employeeGuardian: prismaMock.employeeGuardian,
+          auditLog: prismaMock.auditLog,
+          $queryRaw: prismaMock.$queryRaw,
         });
       }),
     };
@@ -114,26 +163,39 @@ describe('EmployeesService (Phase 6.1 Provisioning)', () => {
     );
   });
 
-  it('creates employee and EMPLOYEE user account in a single transaction', async () => {
+  it('creates employee with auto-generated EMP-1001 code, EMPLOYEE_SELF_SERVICE role, guardians, and AuditLog', async () => {
     const result = await employeesService.create({
-      employeeCode: '  EMP001 ',
       firstName: ' Arun ',
       lastName: ' Kumar ',
       departmentId: 'dept-prod',
       designationId: 'desig-op',
       hireDate: '2026-12-11',
       baseSalary: 35000,
+      guardians: [
+        {
+          priority: 1,
+          fullName: 'Suresh Kumar',
+          relationship: 'Father',
+          phone: '+91-9876543210',
+        },
+      ],
     });
 
     expect(prismaMock.$transaction).toHaveBeenCalledTimes(1);
+    expect(prismaMock.userRole.upsert).toHaveBeenCalledWith({
+      where: { userId_roleId: { userId: 'user-1', roleId: 'role-ess' } },
+      update: {},
+      create: { userId: 'user-1', roleId: 'role-ess' },
+    });
     expect(result.account).toEqual({
       id: 'user-1',
-      username: 'EMP001',
+      username: 'EMP-1001',
       email: null,
       category: UserCategory.EMPLOYEE,
       status: UserStatus.ACTIVE,
       mustChangePassword: true,
     });
+    expect(prismaMock.auditLog.create).toHaveBeenCalledTimes(1);
     expect(result.temporaryPassword).toEqual(expect.any(String));
     expect(result.temporaryPassword.length).toBeGreaterThanOrEqual(10);
 
@@ -142,26 +204,57 @@ describe('EmployeesService (Phase 6.1 Provisioning)', () => {
     expect((result.account as Record<string, unknown>).passwordHash).toBeUndefined();
   });
 
-  it('rejects duplicate employeeCode with 409', async () => {
-    prismaMock.employee.findUnique.mockResolvedValueOnce({ id: 'existing' });
+  it('rejects duplicate email (409), >2 guardians (400), and underage DOB per SystemSetting (400)', async () => {
+    prismaMock.user.findUnique.mockResolvedValueOnce({ id: 'existing' });
     await expect(
       employeesService.create({
-        employeeCode: 'EMP001',
         firstName: 'Arun',
         lastName: 'Kumar',
         departmentId: 'dept-prod',
         designationId: 'desig-op',
         hireDate: '2026-12-11',
         baseSalary: 35000,
+        email: 'dup@ssftw.local',
       }),
     ).rejects.toThrow(ConflictException);
+
+    await expect(
+      employeesService.create({
+        firstName: 'Arun',
+        lastName: 'Kumar',
+        departmentId: 'dept-prod',
+        designationId: 'desig-op',
+        hireDate: '2026-12-11',
+        baseSalary: 35000,
+        guardians: [
+          { priority: 1, fullName: 'A', relationship: 'Father', phone: '1' },
+          { priority: 2, fullName: 'B', relationship: 'Mother', phone: '2' },
+          { priority: 1, fullName: 'C', relationship: 'Other', phone: '3' },
+        ],
+      }),
+    ).rejects.toThrow(BadRequestException);
+
+    prismaMock.systemSetting.findUnique.mockResolvedValueOnce({
+      key: 'hr.min_employment_age',
+      value: 18,
+    });
+    await expect(
+      employeesService.create({
+        firstName: 'Young',
+        lastName: 'Worker',
+        departmentId: 'dept-prod',
+        designationId: 'desig-op',
+        hireDate: '2026-12-11',
+        dateOfBirth: '2015-01-01',
+        baseSalary: 35000,
+      }),
+    ).rejects.toThrow(BadRequestException);
   });
 
   it('rejects non-existent department with 404', async () => {
     prismaMock.department.findUnique.mockResolvedValueOnce(null);
     await expect(
       employeesService.create({
-        employeeCode: 'EMP001',
         firstName: 'Arun',
         lastName: 'Kumar',
         departmentId: 'dept-missing',
@@ -180,7 +273,6 @@ describe('EmployeesService (Phase 6.1 Provisioning)', () => {
     });
     await expect(
       employeesService.create({
-        employeeCode: 'EMP001',
         firstName: 'Arun',
         lastName: 'Kumar',
         departmentId: 'dept-prod',
@@ -195,7 +287,6 @@ describe('EmployeesService (Phase 6.1 Provisioning)', () => {
     prismaMock.employee.create.mockRejectedValueOnce(new Error('DB failure'));
     await expect(
       employeesService.create({
-        employeeCode: 'EMP001',
         firstName: 'Arun',
         lastName: 'Kumar',
         departmentId: 'dept-prod',
@@ -523,43 +614,276 @@ describe('EmployeesService (Phase 6.1 Provisioning)', () => {
     ).rejects.toThrow(ConflictException);
   });
 
-  it('scopes MANAGER findAll and findOne to UserDepartmentScope and denies empty or cross-department access', async () => {
-    (prismaMock as Record<string, unknown>).userDepartmentScope = {
-      findMany: vi.fn().mockResolvedValue([{ departmentId: 'dept-prod' }]),
+  it('enforces Supervisor department scope on findAll and findOne, and denies unscoped Supervisors', async () => {
+    const supervisor = {
+      id: 'sup-1',
+      username: 'sup1',
+      email: null,
+      category: UserCategory.SUPERVISOR,
+      status: UserStatus.ACTIVE,
+      mustChangePassword: false,
+      roles: ['SUPERVISOR'],
+      departmentScopeIds: ['dept-prod'],
     };
-    const mgrUser = { id: 'u-mgr-prod', category: 'MANAGER' } as never;
 
-    await employeesService.findAll({}, mgrUser);
+    await employeesService.findAll({}, supervisor);
     expect(prismaMock.employee.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: expect.objectContaining({
-          departmentId: { in: ['dept-prod'] },
+        where: expect.objectContaining({ departmentId: { in: ['dept-prod'] } }),
+      }),
+    );
+
+    await expect(
+      employeesService.findAll({ departmentId: 'dept-hr' }, supervisor),
+    ).rejects.toThrow('Access denied for the requested department');
+
+    prismaMock.employee.findUnique.mockResolvedValueOnce({
+      id: 'emp-hr',
+      departmentId: 'dept-hr',
+    });
+    await expect(
+      employeesService.findOne('emp-hr', supervisor),
+    ).rejects.toThrow('Access denied outside assigned department scope');
+
+    const unscopedSupervisor = { ...supervisor, departmentScopeIds: [] };
+    await expect(
+      employeesService.findAll({}, unscopedSupervisor),
+    ).rejects.toThrow('No department scope assigned');
+  });
+
+  it('returns Phase 2.2 fields on findOne and omits baseSalary for SUPERVISOR', async () => {
+    const supervisor = {
+      id: 'sup-1',
+      username: 'sup1',
+      email: null,
+      category: UserCategory.SUPERVISOR,
+      status: UserStatus.ACTIVE,
+      mustChangePassword: false,
+      roles: ['SUPERVISOR'],
+      departmentScopeIds: ['dept-prod'],
+    };
+
+    prismaMock.employee.findUnique.mockResolvedValueOnce({
+      id: 'emp-1',
+      employeeCode: 'EMP0001',
+      firstName: 'Arun',
+      lastName: 'Kumar',
+      dateOfBirth: new Date('1995-05-10'),
+      gender: 'MALE',
+      maritalStatus: 'SINGLE',
+      bloodGroup: 'O_POS',
+      phone: '9876543210',
+      address: 'Chennai',
+      emergencyContactName: 'Suresh',
+      emergencyContactPhone: '9876543211',
+      designation: 'Operator',
+      designationId: 'desig-1',
+      departmentId: 'dept-prod',
+      employmentType: 'FULL_TIME',
+      employmentStatus: 'ACTIVE',
+      hireDate: new Date('2024-01-01'),
+      baseSalary: '25000.00',
+      guardians: [
+        {
+          id: 'guard-1',
+          priority: 1,
+          fullName: 'Suresh Kumar',
+          relationship: 'Father',
+          phone: '9876543211',
+          address: 'Chennai',
+        },
+      ],
+    });
+
+    const result = await employeesService.findOne('emp-1', supervisor);
+
+    expect(result.dateOfBirth).toEqual(new Date('1995-05-10'));
+    expect(result.employmentType).toBe('FULL_TIME');
+    expect('guardians' in result).toBe(false);
+    expect('baseSalary' in result).toBe(false);
+  });
+
+  it('manages guardians: list, create (max 2), duplicate/invalid priority, update, delete, and audit logging', async () => {
+    const hrActor = {
+      id: 'hr-1',
+      username: 'hr_admin',
+      email: null,
+      category: UserCategory.HR,
+      status: UserStatus.ACTIVE,
+      mustChangePassword: false,
+      roles: ['HR_EMPLOYEE_ADMIN'],
+    };
+
+    prismaMock.employee.findUnique.mockResolvedValue({
+      id: 'emp-1',
+      userId: 'user-1',
+    });
+
+    // List guardians
+    prismaMock.employeeGuardian.findMany.mockResolvedValueOnce([
+      { id: 'g-1', employeeId: 'emp-1', priority: 1, fullName: 'A', relationship: 'Father', phone: '9999999999', address: null },
+    ]);
+    const list = await employeesService.getGuardians('emp-1', hrActor);
+    expect(list).toHaveLength(1);
+
+    // Create first guardian
+    prismaMock.employeeGuardian.findMany.mockResolvedValueOnce([]);
+    prismaMock.employeeGuardian.create.mockResolvedValueOnce({
+      id: 'g-1',
+      employeeId: 'emp-1',
+      priority: 1,
+      fullName: 'Suresh',
+      relationship: 'Father',
+      phone: '9876543210',
+      address: 'Chennai',
+    });
+    const created1 = await employeesService.addGuardian(
+      'emp-1',
+      { priority: 1, fullName: 'Suresh', relationship: 'Father', phone: '9876543210', address: 'Chennai' },
+      hrActor,
+    );
+    expect(created1.priority).toBe(1);
+    expect(prismaMock.auditLog.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          action: 'GUARDIAN_CREATE',
+          resource: 'employee_guardian',
+          targetId: 'g-1',
         }),
       }),
     );
 
-    // Cross-department filter in findAll -> ForbiddenException
+    // Reject invalid priority
     await expect(
-      employeesService.findAll({ departmentId: 'dept-qual' }, mgrUser),
-    ).rejects.toThrow('Access denied outside your assigned department scope');
+      employeesService.addGuardian(
+        'emp-1',
+        { priority: 3, fullName: 'X', relationship: 'Y', phone: '123' },
+        hrActor,
+      ),
+    ).rejects.toThrow('Guardian priority must be 1 or 2');
 
-    // Cross-department detail in findOne -> ForbiddenException
-    prismaMock.employee.findUnique.mockResolvedValueOnce({
-      id: 'emp-qual-1',
-      departmentId: 'dept-qual',
+    // Reject duplicate priority
+    prismaMock.employeeGuardian.findMany.mockResolvedValueOnce([
+      { id: 'g-1', priority: 1 },
+    ]);
+    await expect(
+      employeesService.addGuardian(
+        'emp-1',
+        { priority: 1, fullName: 'X', relationship: 'Y', phone: '123' },
+        hrActor,
+      ),
+    ).rejects.toThrow('Guardian 1 already exists for this employee');
+
+    // Reject third guardian
+    prismaMock.employeeGuardian.findMany.mockResolvedValueOnce([
+      { id: 'g-1', priority: 1 },
+      { id: 'g-2', priority: 2 },
+    ]);
+    await expect(
+      employeesService.addGuardian(
+        'emp-1',
+        { priority: 2, fullName: 'Z', relationship: 'Y', phone: '123' },
+        hrActor,
+      ),
+    ).rejects.toThrow('Employee already has the maximum of 2 guardians');
+
+    // Update guardian & audit changedFields without sensitive values
+    prismaMock.employeeGuardian.findUnique.mockResolvedValueOnce({
+      id: 'g-1',
+      employeeId: 'emp-1',
+      priority: 1,
+      fullName: 'Suresh',
+      relationship: 'Father',
+      phone: '9876543210',
+      address: 'Chennai',
+    });
+    prismaMock.employeeGuardian.update.mockResolvedValueOnce({
+      id: 'g-1',
+      employeeId: 'emp-1',
+      priority: 1,
+      fullName: 'Suresh K',
+      relationship: 'Father',
+      phone: '9876543210',
+      address: 'Chennai',
+    });
+    const updated = await employeesService.updateGuardian(
+      'emp-1',
+      'g-1',
+      { fullName: 'Suresh K' },
+      hrActor,
+    );
+    expect(updated.fullName).toBe('Suresh K');
+    expect(prismaMock.auditLog.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          action: 'GUARDIAN_UPDATE',
+          metadata: expect.objectContaining({
+            changedFields: ['fullName'],
+          }),
+        }),
+      }),
+    );
+
+    // Reject updating another employee's guardian
+    prismaMock.employeeGuardian.findUnique.mockResolvedValueOnce({
+      id: 'g-other',
+      employeeId: 'emp-2',
+      priority: 1,
     });
     await expect(
-      employeesService.findOne('emp-qual-1', mgrUser),
-    ).rejects.toThrow('Access denied outside your assigned department scope');
+      employeesService.updateGuardian('emp-1', 'g-other', { fullName: 'Test' }, hrActor),
+    ).rejects.toThrow('Guardian not found for this employee');
 
-    // Empty department scope -> ForbiddenException
-    (
-      (prismaMock as Record<string, unknown>).userDepartmentScope as {
-        findMany: ReturnType<typeof vi.fn>;
-      }
-    ).findMany.mockResolvedValueOnce([]);
-    await expect(employeesService.findAll({}, mgrUser)).rejects.toThrow(
-      'Manager has no assigned department scope',
-    );
+    // Delete guardian
+    prismaMock.employeeGuardian.findUnique.mockResolvedValueOnce({
+      id: 'g-1',
+      employeeId: 'emp-1',
+      priority: 1,
+    });
+    prismaMock.employeeGuardian.delete.mockResolvedValueOnce({ id: 'g-1' });
+    const deleted = await employeesService.deleteGuardian('emp-1', 'g-1', hrActor);
+    expect(deleted).toEqual({ deleted: true, id: 'g-1' });
+  });
+
+  it('blocks Supervisors and unauthorized Employee modifications on guardian endpoints', async () => {
+    const supervisor = {
+      id: 'sup-1',
+      username: 'sup1',
+      email: null,
+      category: UserCategory.SUPERVISOR,
+      status: UserStatus.ACTIVE,
+      mustChangePassword: false,
+      roles: ['SUPERVISOR'],
+      departmentScopeIds: ['dept-1'],
+    };
+    const employeeActor = {
+      id: 'user-1',
+      username: 'EMP0001',
+      email: null,
+      category: UserCategory.EMPLOYEE,
+      status: UserStatus.ACTIVE,
+      mustChangePassword: false,
+      roles: ['EMPLOYEE_SELF_SERVICE'],
+    };
+
+    await expect(
+      employeesService.getGuardians('emp-1', supervisor),
+    ).rejects.toThrow('Supervisors are not authorized');
+
+    prismaMock.employee.findUnique.mockResolvedValueOnce({
+      id: 'emp-2',
+      userId: 'user-2',
+    });
+    await expect(
+      employeesService.getGuardians('emp-2', employeeActor),
+    ).rejects.toThrow('Employees can only view their own guardian records');
+
+    await expect(
+      employeesService.addGuardian(
+        'emp-1',
+        { priority: 1, fullName: 'A', relationship: 'Father', phone: '9999999999' },
+        employeeActor,
+      ),
+    ).rejects.toThrow('Employees are not authorized to modify guardian records');
   });
 });

@@ -15,6 +15,10 @@ import { AdvanceModule } from './advance/advance.module.js';
 import { BiometricModule } from './biometric/biometric.module.js';
 import { PayrollModule } from './payroll/payroll.module.js';
 import { PrismaModule } from './prisma/prisma.module.js';
+import { ProductionModule } from './production/production.module.js';
+import { RolesModule } from './roles/roles.module.js';
+import { ShiftsModule } from './shifts/shifts.module.js';
+import { UsersModule } from './users/users.module.js';
 import { WorkflowModule } from './workflow/workflow.module.js';
 
 @Module({
@@ -23,9 +27,12 @@ import { WorkflowModule } from './workflow/workflow.module.js';
     PrismaModule,
     AuthModule,
     EmployeesModule,
+    ProductionModule,
     DepartmentsModule,
     DesignationsModule,
     AttendanceModule,
+    UsersModule,
+    RolesModule,
     LeavesModule,
     NotificationsModule,
     OvertimeModule,
@@ -33,6 +40,7 @@ import { WorkflowModule } from './workflow/workflow.module.js';
     BiometricModule,
     PayrollModule,
     WorkflowModule,
+    ShiftsModule,
   ],
   controllers: [AppController],
   providers: [AppService],

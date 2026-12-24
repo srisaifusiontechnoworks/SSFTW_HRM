@@ -1356,6 +1356,14 @@ export class LeavesService {
         },
       });
 
+      await this.advanceLeaveWorkflowIfAvailable(
+        tx,
+        id,
+        user,
+        dto.decision,
+        dto.remarks,
+      );
+
       return updated;
     });
   }
@@ -1465,6 +1473,14 @@ export class LeavesService {
           },
         },
       });
+
+      await this.advanceLeaveWorkflowIfAvailable(
+        tx,
+        id,
+        user,
+        dto.decision,
+        dto.remarks,
+      );
 
       return updated;
     });

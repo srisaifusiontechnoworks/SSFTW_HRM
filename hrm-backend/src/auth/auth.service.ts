@@ -12,6 +12,7 @@ import {
 import { UserStatus } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import type { AuthenticatedUser, JwtPayload } from './auth.types.js';
+import { PermissionEvaluationService } from './services/permission-evaluation.service.js';
 
 // Precomputed dummy scrypt hash so unknown usernames still perform scrypt work
 const DUMMY_PASSWORD_HASH =
@@ -23,6 +24,7 @@ export class AuthService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly jwtService: JwtService,
+    private readonly permissionEvaluationService: PermissionEvaluationService,
   ) {}
 
   async login(username: string, password: string) {
@@ -78,9 +80,72 @@ export class AuthService {
     };
 
     const accessToken = await this.jwtService.signAsync(payload);
+    const refreshToken = await this.jwtService.signAsync(
+      { sub: user.id, type: 'refresh' },
+      {
+        secret: process.env.JWT_REFRESH_SECRET || process.env.JWT_ACCESS_SECRET,
+        expiresIn: (process.env.JWT_REFRESH_EXPIRES_IN || '7d') as never,
+      },
+    );
 
     return {
       accessToken,
+      refreshToken,
+      user: {
+        id: user.id,
+        username: user.username,
+        email: user.email,
+        category: user.category,
+        status: user.status,
+        mustChangePassword: user.mustChangePassword,
+        roles: user.userRoles.map((ur) => ur.role.code),
+      },
+    };
+  }
+
+  async refresh(refreshToken: string) {
+    if (!refreshToken) {
+      throw new UnauthorizedException('Refresh token is required');
+    }
+    let decoded: { sub?: string; type?: string };
+    try {
+      decoded = await this.jwtService.verifyAsync(refreshToken, {
+        secret: process.env.JWT_REFRESH_SECRET || process.env.JWT_ACCESS_SECRET,
+      });
+    } catch {
+      throw new UnauthorizedException('Invalid or expired refresh token');
+    }
+    if (decoded?.type !== 'refresh' || !decoded?.sub) {
+      throw new UnauthorizedException('Invalid refresh token');
+    }
+
+    const user = await this.prisma.user.findUnique({
+      where: { id: decoded.sub },
+      include: {
+        userRoles: { include: { role: true } },
+      },
+    });
+    if (!user || user.status !== 'ACTIVE') {
+      throw new UnauthorizedException('User account is inactive or not found');
+    }
+
+    const payload: JwtPayload = {
+      sub: user.id,
+      username: user.username,
+      category: user.category,
+    };
+    const accessToken = await this.jwtService.signAsync(payload);
+    const nextRefreshToken = await this.jwtService.signAsync(
+      { sub: user.id, type: 'refresh' },
+      {
+        secret: process.env.JWT_REFRESH_SECRET || process.env.JWT_ACCESS_SECRET,
+        expiresIn: (process.env.JWT_REFRESH_EXPIRES_IN || '7d') as never,
+      },
+    );
+
+    return {
+      accessToken,
+      refreshToken: nextRefreshToken,
       user: {
         id: user.id,
         username: user.username,
@@ -165,53 +230,20 @@ export class AuthService {
     };
   }
 
-  async getMe(
-    user: AuthenticatedUser,
-  ): Promise<AuthenticatedUser & { effectivePermissions: string[] }> {
-    const dbUser = await this.prisma.user.findUnique({
-      where: { id: user.id },
-      select: {
-        userPermissions: {
-          select: {
-            granted: true,
-            permission: { select: { code: true } },
-          },
-        },
-        userRoles: {
-          select: {
-            role: {
-              select: {
-                rolePermissions: {
-                  select: { permission: { select: { code: true } } },
-                },
-              },
-            },
-          },
-        },
-      },
-    });
-
-    const granted = new Set<string>();
-    const denied = new Set<string>();
-    for (const ur of dbUser?.userRoles ?? []) {
-      for (const rp of ur.role?.rolePermissions ?? []) {
-        granted.add(rp.permission.code);
-      }
-    }
-    for (const up of dbUser?.userPermissions ?? []) {
-      if (up.granted) {
-        granted.add(up.permission.code);
-      } else {
-        denied.add(up.permission.code);
-      }
-    }
-    for (const code of denied) {
-      granted.delete(code);
-    }
+  async getMe(user: AuthenticatedUser) {
+    const effectivePermissions =
+      await this.permissionEvaluationService.getEffectivePermissions(user.id);
 
     return {
-      ...user,
-      effectivePermissions: Array.from(granted).sort(),
+      id: user.id,
+      username: user.username,
+      email: user.email,
+      category: user.category,
+      status: user.status,
+      mustChangePassword: user.mustChangePassword,
+      roles: user.roles,
+      departmentScopeIds: user.departmentScopeIds ?? [],
+      effectivePermissions,
     };
   }
 }

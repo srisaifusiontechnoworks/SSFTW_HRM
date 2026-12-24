@@ -4,6 +4,8 @@ import { Link } from 'react-router-dom';
 import { type AttendanceRecord } from '../../../api/attendance';
 import { apiClient } from '../../../api/client';
 import { type EmployeeRecord, fetchMyProfile } from '../../../api/employees';
+import { SelfAttendanceCard } from '../../../components/SelfAttendanceCard';
+import { formatIstTime } from '../../../utils/time';
 
 const COMPLETION_FIELDS: Array<keyof EmployeeRecord> = [
   'firstName',
@@ -116,6 +118,8 @@ export function EmployeeDashboardPage() {
         </div>
       </div>
 
+      <SelfAttendanceCard />
+
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
         <div className="rounded-lg border border-zinc-200 bg-white p-5">
           <div className="text-xs font-semibold uppercase text-zinc-500">
@@ -125,10 +129,8 @@ export function EmployeeDashboardPage() {
             {todayRecord ? todayRecord.status : 'Not Punched'}
           </div>
           <div className="mt-1 text-xs text-zinc-500">
-            Check In:{' '}
-            {todayRecord?.checkIn ? todayRecord.checkIn.slice(11, 19) : '—'} •
-            Check Out:{' '}
-            {todayRecord?.checkOut ? todayRecord.checkOut.slice(11, 19) : '—'}
+            Check In: {formatIstTime(todayRecord?.checkIn)} •
+            Check Out: {formatIstTime(todayRecord?.checkOut)}
           </div>
           <Link
             to="/employee/attendance"
