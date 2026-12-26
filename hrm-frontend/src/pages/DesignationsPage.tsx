@@ -26,6 +26,7 @@ function getErrorMsg(err: unknown, fallback: string): string {
 }
 
 export function DesignationsPage() {
+  const { hasPermission } = useAuth();
   const { token } = useAuth();
   const [designations, setDesignations] = useState<DesignationRecord[]>([]);
   const [departments, setDepartments] = useState<DepartmentRecord[]>([]);
@@ -48,7 +49,9 @@ export function DesignationsPage() {
       const [desigList, deptList, empRes] = await Promise.all([
         fetchDesignationsList(departmentFilter || undefined),
         fetchDepartmentsList(),
-        fetchEmployees({ page: 1, limit: 100 }).catch(() => null),
+        hasPermission('employee:read')
+          ? fetchEmployees({ page: 1, limit: 100 })
+          : Promise.resolve(null),
       ]);
       setDesignations(desigList);
       setDepartments(deptList);

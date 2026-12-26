@@ -79,7 +79,7 @@ function StatusBadge({ status }: { status: AttendanceStatus }) {
 }
 
 export function AttendancePage() {
-  const { token, user } = useAuth();
+  const { token, user, hasPermission } = useAuth();
   const todayStr = new Date().toISOString().slice(0, 10);
 
   const [dateFilter, setDateFilter] = useState(todayStr);
@@ -163,7 +163,9 @@ export function AttendancePage() {
     if (!token) return;
     Promise.all([
       fetchDepartmentsList().catch(() => []),
-      fetchEmployees({ page: 1, limit: 100 }).catch(() => null),
+      hasPermission('employee:read')
+        ? fetchEmployees({ page: 1, limit: 100 })
+        : Promise.resolve(null),
     ]).then(([depts, empRes]) => {
       setDepartments(depts);
       if (empRes) {

@@ -3,6 +3,7 @@ import { apiClient } from './client';
 export type ShiftType = 'GENERAL' | 'NIGHT' | 'CUSTOM';
 export type ShiftChangeStatus =
   | 'PENDING_PPC'
+  | 'PENDING_MANAGER'
   | 'PENDING_HR'
   | 'PENDING_EXECUTIVE'
   | 'APPROVED'
@@ -29,6 +30,7 @@ export interface ShiftAssignmentItem {
   effectiveTo: string | null;
   isActive: boolean;
   assignedByRole: string;
+  assignedByName?: string;
   notes: string | null;
   shift: ShiftDefinitionRecord;
   employee?: {
@@ -42,7 +44,7 @@ export interface ShiftAssignmentItem {
 
 export interface ShiftChangeRequestRecord {
   id: string;
-  workflowKind: 'SUPERVISOR_TO_PPC' | 'MANAGER_TO_HR_EXEC';
+  workflowKind: 'SUPERVISOR_TO_PPC' | 'MANAGER_TO_HR_EXEC' | 'PPC_TO_MANAGER_HR_EXEC';
   employeeId: string;
   requestedShiftId: string;
   effectiveFrom: string;
@@ -65,6 +67,18 @@ export interface ShiftChangeRequestRecord {
   };
   requestedShift?: ShiftDefinitionRecord;
   requestedBy?: { id: string; username: string; category: string };
+  managerDecision?: string | null;
+  managerRemarks?: string | null;
+  managerReviewedAt?: string | null;
+  proposalVersions?: Array<{
+    version: number;
+    stage: string;
+    decision?: string;
+    actorUsername?: string;
+    shiftId?: string;
+    reason?: string;
+    timestamp?: string;
+  }> | null;
   hrReviewedBy?: { id: string; username: string; category: string } | null;
   finalReviewedBy?: { id: string; username: string; category: string } | null;
 }
@@ -144,6 +158,9 @@ export interface ShiftAuditLogRecord {
 
 export async function fetchMyShifts() {
   const res = await apiClient.get<{
+    todayShift?: ShiftAssignmentItem | null;
+    upcomingShifts?: ShiftAssignmentItem[];
+    shiftHistory?: ShiftAssignmentItem[];
     assignments: ShiftAssignmentItem[];
     rotations: Array<{ id: string; effectiveFrom: string; effectiveTo: string | null; pattern: ShiftRotationPatternRecord }>;
     defaultShift: ShiftDefinitionRecord | null;
@@ -187,10 +204,18 @@ export interface ShiftAssignableEmployee {
   lastName: string;
   departmentId: string | null;
   department?: { id: string; name: string; code: string } | null;
+  eligibilityStatus?: 'AVAILABLE' | 'ALREADY_ASSIGNED' | 'TIME_CONFLICT';
+  conflictDetails?: string | null;
 }
 
-export async function fetchShiftAssignableEmployees() {
-  const res = await apiClient.get<ShiftAssignableEmployee[]>('/shifts/employees');
+export async function fetchShiftAssignableEmployees(params?: {
+  shiftId?: string;
+  effectiveFrom?: string;
+  effectiveTo?: string;
+}) {
+  const res = await apiClient.get<ShiftAssignableEmployee[]>('/shifts/employees', {
+    params,
+  });
   return res.data;
 }
 
@@ -349,5 +374,63 @@ export async function reviewSundayDeclaration(
 
 export async function fetchShiftAuditLogs() {
   const res = await apiClient.get<ShiftAuditLogRecord[]>('/shifts/audit-logs');
+  return res.data;
+}
+
+export async function managerReviewShiftChangeRequest(
+  id: string,
+  payload: {
+    decision: 'APPROVED' | 'REJECTED';
+    remarks?: string;
+    modifiedShiftId?: string;
+    modificationReason?: string;
+  },
+) {
+  const res = await apiClient.patch(`/shifts/change-requests/${id}/manager-review`, payload);
+  return res.data;
+}
+
+export interface SupervisorEditGrantRecord {
+  id: string;
+  requestId: string;
+  shiftId: string;
+  employeeId: string;
+  supervisorUserId: string;
+  permittedTask: string;
+  reason: string;
+  expiresAt: string | null;
+  enabledByUsername?: string;
+  isExpired: boolean;
+  isConsumed: boolean;
+  isActiveGrant: boolean;
+  createdAt: string;
+}
+
+export async function fetchSupervisorEditGrants() {
+  const res = await apiClient.get<SupervisorEditGrantRecord[]>('/shifts/supervisor-edit-grants');
+  return res.data;
+}
+
+export async function ppcResubmitRejectedRequest(
+  id: string,
+  payload: { modifiedShiftId: string; effectiveFrom?: string; effectiveTo?: string; reason: string },
+) {
+  const res = await apiClient.post(`/shifts/change-requests/${id}/ppc-resubmit`, payload);
+  return res.data;
+}
+
+export async function enableSupervisorEditAccess(
+  id: string,
+  payload: { supervisorUserId: string; permittedTask: string; reason: string; expiresAt?: string },
+) {
+  const res = await apiClient.post(`/shifts/change-requests/${id}/enable-supervisor-edit`, payload);
+  return res.data;
+}
+
+export async function supervisorResubmitRejectedRequest(
+  id: string,
+  payload: { modifiedShiftId: string; effectiveFrom?: string; effectiveTo?: string; reason: string },
+) {
+  const res = await apiClient.post(`/shifts/change-requests/${id}/supervisor-resubmit`, payload);
   return res.data;
 }

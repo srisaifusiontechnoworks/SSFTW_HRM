@@ -70,8 +70,17 @@ export class ShiftsController {
 
   @Get('employees')
   @Permissions('shift:read')
-  listAssignableEmployees(@CurrentUser() user: AuthenticatedUser) {
-    return this.shiftsService.listAssignableEmployees(user);
+  listAssignableEmployees(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query('shiftId') shiftId?: string,
+    @Query('effectiveFrom') effectiveFrom?: string,
+    @Query('effectiveTo') effectiveTo?: string,
+  ) {
+    return this.shiftsService.listAssignableEmployees(user, {
+      shiftId,
+      effectiveFrom,
+      effectiveTo,
+    });
   }
 
   @Get('assignments')
@@ -135,7 +144,7 @@ export class ShiftsController {
   }
 
   @Post('change-requests')
-  @Permissions('shift:assign')
+  @Permissions('shift:read')
   createChangeRequest(
     @CurrentUser() user: AuthenticatedUser,
     @Body() dto: CreateShiftChangeRequestDto,
@@ -144,12 +153,37 @@ export class ShiftsController {
   }
 
   @Post('change-requests/bulk')
-  @Permissions('shift:assign')
+  @Permissions('shift:read')
   createBulkChangeRequests(
     @CurrentUser() user: AuthenticatedUser,
     @Body() dto: BulkCreateShiftChangeRequestDto,
   ) {
     return this.shiftsService.createBulkChangeRequests(user, dto);
+  }
+
+  @Patch('change-requests/:id/manager-review')
+  @Permissions('shift:read')
+  managerReviewChangeRequest(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body()
+    dto: {
+      decision: 'APPROVED' | 'REJECTED';
+      remarks?: string;
+      modifiedShiftId?: string;
+      modificationReason?: string;
+    },
+  ) {
+    return this.shiftsService.managerReviewChangeRequest(
+      user,
+      id,
+      dto?.decision ?? 'APPROVED',
+      dto?.remarks,
+      {
+        modifiedShiftId: dto?.modifiedShiftId,
+        modificationReason: dto?.modificationReason,
+      },
+    );
   }
 
   @Patch('change-requests/:id/ppc-approve')
@@ -199,13 +233,21 @@ export class ShiftsController {
   hrApproveChangeRequest(
     @CurrentUser() user: AuthenticatedUser,
     @Param('id') id: string,
-    @Body() dto: ReviewShiftChangeRequestDto,
+    @Body()
+    dto: ReviewShiftChangeRequestDto & {
+      modifiedShiftId?: string;
+      modificationReason?: string;
+    },
   ) {
     return this.shiftsService.hrReviewManagerChangeRequest(
       user,
       id,
       'APPROVED',
       dto?.remarks,
+      {
+        modifiedShiftId: dto?.modifiedShiftId,
+        modificationReason: dto?.modificationReason,
+      },
     );
   }
 
@@ -229,13 +271,21 @@ export class ShiftsController {
   executiveApproveChangeRequest(
     @CurrentUser() user: AuthenticatedUser,
     @Param('id') id: string,
-    @Body() dto: ReviewShiftChangeRequestDto,
+    @Body()
+    dto: ReviewShiftChangeRequestDto & {
+      modifiedShiftId?: string;
+      modificationReason?: string;
+    },
   ) {
     return this.shiftsService.executiveReviewManagerChangeRequest(
       user,
       id,
       'APPROVED',
       dto?.remarks,
+      {
+        modifiedShiftId: dto?.modifiedShiftId,
+        modificationReason: dto?.modificationReason,
+      },
     );
   }
 
@@ -252,6 +302,60 @@ export class ShiftsController {
       'REJECTED',
       dto?.remarks,
     );
+  }
+
+  @Post('change-requests/:id/ppc-resubmit')
+  @Permissions('shift:approve')
+  ppcResubmitRejectedRequest(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body()
+    dto: {
+      modifiedShiftId: string;
+      effectiveFrom?: string;
+      effectiveTo?: string;
+      reason: string;
+    },
+  ) {
+    return this.shiftsService.ppcResubmitRejectedRequest(user, id, dto);
+  }
+
+  @Post('change-requests/:id/enable-supervisor-edit')
+  @Permissions('shift:approve')
+  enableSupervisorEditAccess(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body()
+    dto: {
+      supervisorUserId: string;
+      permittedTask: string;
+      reason: string;
+      expiresAt?: string;
+    },
+  ) {
+    return this.shiftsService.enableSupervisorEditAccess(user, id, dto);
+  }
+
+  @Post('change-requests/:id/supervisor-resubmit')
+  @Permissions('shift:read')
+  supervisorResubmitRejectedRequest(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body()
+    dto: {
+      modifiedShiftId: string;
+      effectiveFrom?: string;
+      effectiveTo?: string;
+      reason: string;
+    },
+  ) {
+    return this.shiftsService.supervisorResubmitRejectedRequest(user, id, dto);
+  }
+
+  @Get('supervisor-edit-grants')
+  @Permissions('shift:read')
+  listSupervisorEditGrants(@CurrentUser() user: AuthenticatedUser) {
+    return this.shiftsService.listSupervisorEditGrants(user);
   }
 
   @Get('rotations')
