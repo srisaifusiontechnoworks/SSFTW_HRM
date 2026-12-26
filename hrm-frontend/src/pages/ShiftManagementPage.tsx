@@ -943,19 +943,25 @@ export function ShiftManagementPage() {
                     </option>
                   ))}
               </select>
-              <input
-                type="date"
-                required
-                value={effectiveFrom}
-                onChange={(e) => setEffectiveFrom(e.target.value)}
-                className="rounded border border-zinc-300 px-2.5 py-1.5 text-sm"
-              />
-              <input
-                type="date"
-                value={effectiveTo}
-                onChange={(e) => setEffectiveTo(e.target.value)}
-                className="rounded border border-zinc-300 px-2.5 py-1.5 text-sm"
-              />
+              <label className="flex flex-col text-xs text-zinc-600">
+                Effective From
+                <input
+                  type="date"
+                  required
+                  value={effectiveFrom}
+                  onChange={(e) => setEffectiveFrom(e.target.value)}
+                  className="mt-1 rounded border border-zinc-300 px-2.5 py-1.5 text-sm text-zinc-900"
+                />
+              </label>
+              <label className="flex flex-col text-xs text-zinc-600">
+                Effective To (Optional)
+                <input
+                  type="date"
+                  value={effectiveTo}
+                  onChange={(e) => setEffectiveTo(e.target.value)}
+                  className="mt-1 rounded border border-zinc-300 px-2.5 py-1.5 text-sm text-zinc-900"
+                />
+              </label>
             </div>
             <input
               type="text"
@@ -1523,18 +1529,24 @@ export function ShiftManagementPage() {
                       </option>
                     ))}
                 </select>
-                <input
-                  type="date"
-                  value={changeReqFrom}
-                  onChange={(e) => setChangeReqFrom(e.target.value)}
-                  className="rounded border border-zinc-300 px-2.5 py-1.5 text-sm"
-                />
-                <input
-                  type="date"
-                  value={changeReqTo}
-                  onChange={(e) => setChangeReqTo(e.target.value)}
-                  className="rounded border border-zinc-300 px-2.5 py-1.5 text-sm"
-                />
+                <label className="flex flex-col text-xs text-zinc-600">
+                  Effective From
+                  <input
+                    type="date"
+                    value={changeReqFrom}
+                    onChange={(e) => setChangeReqFrom(e.target.value)}
+                    className="mt-1 rounded border border-zinc-300 px-2.5 py-1.5 text-sm text-zinc-900"
+                  />
+                </label>
+                <label className="flex flex-col text-xs text-zinc-600">
+                  Effective To (Optional)
+                  <input
+                    type="date"
+                    value={changeReqTo}
+                    onChange={(e) => setChangeReqTo(e.target.value)}
+                    className="mt-1 rounded border border-zinc-300 px-2.5 py-1.5 text-sm text-zinc-900"
+                  />
+                </label>
               </div>
               <input
                 type="text"

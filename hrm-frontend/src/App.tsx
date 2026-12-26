@@ -52,7 +52,10 @@ import { SupervisorTeamPage } from './pages/supervisor/team/SupervisorTeamPage';
 
 function ShiftsRouteDispatcher() {
   const { user } = useAuth();
-  if (user?.category === 'PPC' || user?.category === 'SUPERVISOR') {
+  if (user?.category === 'PPC') {
+    return <Navigate to="/ppc/shifts" replace />;
+  }
+  if (user?.category === 'SUPERVISOR') {
     return <Navigate to="/supervisor/shifts" replace />;
   }
   if (user?.category === 'MANAGER') {
@@ -211,6 +214,7 @@ export function App() {
               }
             >
               <Route path="/shifts" element={<ShiftsRouteDispatcher />} />
+              <Route path="/ppc/shifts" element={<ShiftManagementPage />} />
             </Route>
             <Route
               path="/leave"
