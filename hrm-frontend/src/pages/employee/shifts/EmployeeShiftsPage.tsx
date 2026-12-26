@@ -3,19 +3,12 @@ import {
   fetchMyShifts,
   type ShiftAssignmentItem,
   type ShiftDefinitionRecord,
-  type ShiftRotationPatternRecord,
 } from '../../../api/shifts';
 
 export function EmployeeShiftsPage() {
-  const [assignments, setAssignments] = useState<ShiftAssignmentItem[]>([]);
-  const [rotations, setRotations] = useState<
-    Array<{
-      id: string;
-      effectiveFrom: string;
-      effectiveTo: string | null;
-      pattern: ShiftRotationPatternRecord;
-    }>
-  >([]);
+  const [todayShift, setTodayShift] = useState<ShiftAssignmentItem | null>(null);
+  const [upcomingShifts, setUpcomingShifts] = useState<ShiftAssignmentItem[]>([]);
+  const [shiftHistory, setShiftHistory] = useState<ShiftAssignmentItem[]>([]);
   const [defaultShift, setDefaultShift] = useState<ShiftDefinitionRecord | null>(
     null,
   );
@@ -25,9 +18,10 @@ export function EmployeeShiftsPage() {
   useEffect(() => {
     fetchMyShifts()
       .then((res) => {
-        setAssignments(res.assignments);
-        setRotations(res.rotations);
-        setDefaultShift(res.defaultShift);
+        setTodayShift(res.todayShift ?? null);
+        setUpcomingShifts(res.upcomingShifts ?? []);
+        setShiftHistory(res.shiftHistory ?? []);
+        setDefaultShift(res.defaultShift ?? null);
       })
       .catch(() => setError('Failed to load your shift schedule.'))
       .finally(() => setLoading(false));
@@ -37,14 +31,12 @@ export function EmployeeShiftsPage() {
     return <div className="p-6 text-sm text-zinc-500">Loading your shifts...</div>;
   }
 
-  const activeAssignment = assignments.find((a) => a.isActive);
-
   return (
     <div className="space-y-6">
       <div>
         <h1 className="text-xl font-semibold text-zinc-900">My Shifts</h1>
         <p className="text-sm text-zinc-500">
-          View your current shift assignment, rotation pattern, and history.
+          View your confirmed shift for today, upcoming shifts, and past shift history.
         </p>
       </div>
 
@@ -54,93 +46,117 @@ export function EmployeeShiftsPage() {
         </div>
       )}
 
+      {/* A. Today's Shift */}
       <div className="rounded-lg border border-zinc-200 bg-white p-5 space-y-2">
-        <h2 className="text-sm font-semibold text-zinc-800">Current Active Shift</h2>
-        {activeAssignment ? (
-          <div className="text-sm text-zinc-700">
-            <span className="font-medium text-zinc-900">
-              {activeAssignment.shift.name} ({activeAssignment.shift.code})
-            </span>{' '}
-            — {activeAssignment.shift.startTime} to {activeAssignment.shift.endTime}
-            {activeAssignment.shift.isOvernight ? ' (Overnight)' : ''} | Paid Break:{' '}
-            {activeAssignment.shift.paidBreakMinutes} min | Effective from{' '}
-            {activeAssignment.effectiveFrom.slice(0, 10)}
+        <h2 className="text-sm font-semibold text-zinc-800">Today&apos;s Shift</h2>
+        {todayShift ? (
+          <div className="space-y-1 text-sm text-zinc-700">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-semibold text-zinc-900">
+                {todayShift.shift.name} ({todayShift.shift.code})
+              </span>
+              <span className="rounded bg-emerald-100 px-2 py-0.5 text-xs font-medium text-emerald-800">
+                Active Today
+              </span>
+            </div>
+            <div>
+              Timing: {todayShift.shift.startTime} – {todayShift.shift.endTime}
+              {todayShift.shift.isOvernight ? ' (Overnight)' : ''}
+            </div>
+            <div className="text-xs text-zinc-500">
+              Effective Date: {todayShift.effectiveFrom.slice(0, 10)}
+              {todayShift.effectiveTo ? ` to ${todayShift.effectiveTo.slice(0, 10)}` : ''} | Assigned by:{' '}
+              <span className="font-medium text-zinc-700">
+                {todayShift.assignedByName || todayShift.assignedByRole}
+              </span>
+            </div>
           </div>
         ) : defaultShift ? (
           <div className="text-sm text-zinc-700">
-            Using Organization Default Shift:{' '}
+            Default Shift:{' '}
             <span className="font-medium text-zinc-900">
               {defaultShift.name} ({defaultShift.startTime} – {defaultShift.endTime})
             </span>
           </div>
         ) : (
-          <div className="text-sm text-amber-700">
-            No individual shift or default shift is currently assigned.
-          </div>
+          <div className="text-sm text-zinc-500">No shift assigned for today.</div>
         )}
       </div>
 
-      {rotations.length > 0 && (
-        <div className="rounded-lg border border-zinc-200 bg-white p-5 space-y-3">
-          <h2 className="text-sm font-semibold text-zinc-800">Assigned Shift Rotation</h2>
-          {rotations.map((rot) => (
-            <div key={rot.id} className="text-sm text-zinc-700">
-              <div className="font-medium text-zinc-900">
-                {rot.pattern.name} (from {rot.effectiveFrom.slice(0, 10)})
-              </div>
-              <div className="mt-1 flex flex-wrap gap-2">
-                {rot.pattern.steps.map((s) => (
-                  <span
-                    key={s.id}
-                    className="rounded border border-zinc-200 bg-zinc-50 px-2 py-0.5 text-xs"
-                  >
-                    #{s.stepOrder}: {s.shift.name} ({s.durationDays}d)
-                  </span>
-                ))}
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-
+      {/* B. Upcoming Shifts */}
       <div className="rounded-lg border border-zinc-200 bg-white overflow-hidden">
         <div className="border-b border-zinc-200 px-5 py-3">
-          <h2 className="text-sm font-semibold text-zinc-800">Assignment History</h2>
+          <h2 className="text-sm font-semibold text-zinc-800">Upcoming Shifts</h2>
         </div>
-        {assignments.length === 0 ? (
-          <div className="p-5 text-sm text-zinc-500">No shift assignment history.</div>
+        {upcomingShifts.length === 0 ? (
+          <div className="p-5 text-sm text-zinc-500">No upcoming shifts scheduled.</div>
         ) : (
           <table className="min-w-full divide-y divide-zinc-200 text-sm">
             <thead className="bg-zinc-50 text-left text-xs font-medium text-zinc-500">
               <tr>
                 <th className="px-4 py-2.5">Shift</th>
-                <th className="px-4 py-2.5">Timing</th>
-                <th className="px-4 py-2.5">Effective From</th>
-                <th className="px-4 py-2.5">Effective To</th>
-                <th className="px-4 py-2.5">Status</th>
+                <th className="px-4 py-2.5">Effective Date(s)</th>
+                <th className="px-4 py-2.5">Start – End</th>
+                <th className="px-4 py-2.5">Assigned By</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-zinc-200">
-              {assignments.map((a) => (
+              {upcomingShifts.map((a) => (
                 <tr key={a.id}>
-                  <td className="px-4 py-2.5 font-medium">{a.shift.name}</td>
+                  <td className="px-4 py-2.5 font-medium text-zinc-900">
+                    {a.shift.name}
+                  </td>
+                  <td className="px-4 py-2.5">
+                    {a.effectiveFrom.slice(0, 10)}
+                    {a.effectiveTo ? ` – ${a.effectiveTo.slice(0, 10)}` : ''}
+                  </td>
                   <td className="px-4 py-2.5">
                     {a.shift.startTime} – {a.shift.endTime}
-                  </td>
-                  <td className="px-4 py-2.5">{a.effectiveFrom.slice(0, 10)}</td>
-                  <td className="px-4 py-2.5">
-                    {a.effectiveTo ? a.effectiveTo.slice(0, 10) : 'Ongoing'}
+                    {a.shift.isOvernight ? ' (Overnight)' : ''}
                   </td>
                   <td className="px-4 py-2.5">
-                    <span
-                      className={`rounded-full px-2 py-0.5 text-xs font-medium ${
-                        a.isActive
-                          ? 'bg-emerald-100 text-emerald-800'
-                          : 'bg-zinc-100 text-zinc-600'
-                      }`}
-                    >
-                      {a.isActive ? 'Active' : 'Historical'}
-                    </span>
+                    {a.assignedByName || a.assignedByRole}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+
+      {/* C. Shift History */}
+      <div className="rounded-lg border border-zinc-200 bg-white overflow-hidden">
+        <div className="border-b border-zinc-200 px-5 py-3">
+          <h2 className="text-sm font-semibold text-zinc-800">Shift History</h2>
+        </div>
+        {shiftHistory.length === 0 ? (
+          <div className="p-5 text-sm text-zinc-500">No past shift history.</div>
+        ) : (
+          <table className="min-w-full divide-y divide-zinc-200 text-sm">
+            <thead className="bg-zinc-50 text-left text-xs font-medium text-zinc-500">
+              <tr>
+                <th className="px-4 py-2.5">Shift</th>
+                <th className="px-4 py-2.5">Date Worked</th>
+                <th className="px-4 py-2.5">Start – End</th>
+                <th className="px-4 py-2.5">Assigned By</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-zinc-200">
+              {shiftHistory.map((a) => (
+                <tr key={a.id}>
+                  <td className="px-4 py-2.5 font-medium text-zinc-900">
+                    {a.shift.name}
+                  </td>
+                  <td className="px-4 py-2.5">
+                    {a.effectiveFrom.slice(0, 10)}
+                    {a.effectiveTo ? ` – ${a.effectiveTo.slice(0, 10)}` : ''}
+                  </td>
+                  <td className="px-4 py-2.5">
+                    {a.shift.startTime} – {a.shift.endTime}
+                    {a.shift.isOvernight ? ' (Overnight)' : ''}
+                  </td>
+                  <td className="px-4 py-2.5">
+                    {a.assignedByName || a.assignedByRole}
                   </td>
                 </tr>
               ))}

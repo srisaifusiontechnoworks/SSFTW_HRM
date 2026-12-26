@@ -1332,10 +1332,12 @@ enum ShiftType {
 enum ShiftChangeWorkflowKind {
   SUPERVISOR_TO_PPC
   MANAGER_TO_HR_EXEC
+  PPC_TO_MANAGER_HR_EXEC
 }
 
 enum ShiftChangeStatus {
   PENDING_PPC
+  PENDING_MANAGER
   PENDING_HR
   PENDING_EXECUTIVE
   APPROVED
@@ -1401,6 +1403,11 @@ model ShiftChangeRequest {
   requestedById       String
   requestedByRole     String
   requestedAt         DateTime                @default(now())
+  managerReviewedById String?
+  managerReviewedAt   DateTime?
+  managerDecision     String?
+  managerRemarks      String?
+  proposalVersions    Json?
   hrReviewedById      String?
   hrReviewedAt        DateTime?
   hrRemarks           String?

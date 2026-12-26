@@ -9,6 +9,7 @@ import {
   createShift,
   createShiftRotationPattern,
   declareSundayWork,
+  enableSupervisorEditAccess,
   fetchMissingShiftAlerts,
   fetchShiftAssignableEmployees,
   fetchShiftAssignments,
@@ -17,8 +18,13 @@ import {
   fetchShiftRotations,
   fetchShifts,
   fetchSundayDeclarations,
+  fetchSupervisorEditGrants,
   fetchWeeklySchedule,
+  managerReviewShiftChangeRequest,
+  ppcResubmitRejectedRequest,
   reviewShiftChangeRequest,
+  supervisorResubmitRejectedRequest,
+  type SupervisorEditGrantRecord,
   reviewSundayDeclaration,
   updateShift,
   updateWeeklySchedule,
@@ -43,6 +49,17 @@ type TabKey =
   | 'rotations'
   | 'weekly'
   | 'audit';
+
+function formatRoleShortform(role?: string | null): string {
+  const key = (role ?? '').toUpperCase();
+  if (key.includes('MANAGER')) return 'Dept Manager';
+  if (key.includes('SUPERVISOR')) return 'Prod Sup';
+  if (key.includes('PPC')) return 'PPC';
+  if (key.includes('HR')) return 'HR';
+  if (key.includes('CEO')) return 'CEO';
+  if (key.includes('CIO')) return 'CIO';
+  return role || 'System';
+}
 
 export function ShiftManagementPage() {
   const { user } = useAuth();
@@ -114,6 +131,25 @@ export function ShiftManagementPage() {
   const [ppcEditingReqId, setPpcEditingReqId] = useState<string | null>(null);
   const [ppcModifyShiftId, setPpcModifyShiftId] = useState('');
   const [ppcModifyReason, setPpcModifyReason] = useState('');
+  const [selectedHistoryShiftId, setSelectedHistoryShiftId] = useState<string | null>(null);
+  const [selectedMasterShiftId, setSelectedMasterShiftId] = useState<string | null>(null);
+  const [selectedApprovalShiftId, setSelectedApprovalShiftId] = useState<string | null>(null);
+  const [adjustingReqId, setAdjustingReqId] = useState<string | null>(null);
+  const [adjustShiftId, setAdjustShiftId] = useState('');
+  const [adjustReason, setAdjustReason] = useState('');
+  const [editGrants, setEditGrants] = useState<SupervisorEditGrantRecord[]>([]);
+  const [ppcResubmitReqId, setPpcResubmitReqId] = useState<string | null>(null);
+  const [ppcResubmitShiftId, setPpcResubmitShiftId] = useState('');
+  const [ppcResubmitReason, setPpcResubmitReason] = useState('');
+  const [grantReqId, setGrantReqId] = useState<string | null>(null);
+  const [grantTask, setGrantTask] = useState('');
+  const [grantReason, setGrantReason] = useState('');
+  const [grantExpiry, setGrantExpiry] = useState('');
+  const [supResubmitReqId, setSupResubmitReqId] = useState<string | null>(null);
+  const [supResubmitShiftId, setSupResubmitShiftId] = useState('');
+  const [supResubmitReason, setSupResubmitReason] = useState('');
+  const [execRejectReqId, setExecRejectReqId] = useState<string | null>(null);
+  const [execRejectReason, setExecRejectReason] = useState('');
 
   // Multi-step Rotation form (H3)
   const [rotName, setRotName] = useState('');
@@ -142,7 +178,11 @@ export function ShiftManagementPage() {
         fetchWeeklySchedule(),
         fetchSundayDeclarations(),
         fetchMissingShiftAlerts(),
-        fetchShiftAssignableEmployees(),
+        fetchShiftAssignableEmployees({
+          shiftId: assignShiftId || undefined,
+          effectiveFrom: effectiveFrom || undefined,
+          effectiveTo: effectiveTo || undefined,
+        }),
         fetchDepartmentsList().catch(() => []),
       ]);
       setShifts(sh);
@@ -155,9 +195,13 @@ export function ShiftManagementPage() {
       setEmployees(emps);
       setDepartments(depts);
 
-      if (isExec || isHr || isPpc || isSupervisor) {
+      if (isExec || isHr || isPpc || isSupervisor || isManager) {
         const logs = await fetchShiftAuditLogs().catch(() => []);
         setAuditLogs(logs);
+      }
+      if (isPpc || isSupervisor) {
+        const grants = await fetchSupervisorEditGrants().catch(() => []);
+        setEditGrants(grants);
       }
     } catch (err: unknown) {
       const msg =
@@ -343,14 +387,14 @@ export function ShiftManagementPage() {
           {(
             [
               ['shifts', 'Shifts Master'],
-              ['assignments', 'Employee Assignments'],
-              ...(isSupervisor || isManager
-                ? [['change-requests', 'Change Requests']]
-                : []),
-              ['approvals', `Approvals (${requests.filter((r) => r.status.startsWith('PENDING')).length})`],
+              ...(!isManager ? [['assignments', 'Employee Assignments']] : []),
+              [
+                'approvals',
+                `Change Requests & Approvals (${requests.filter((r) => r.status.startsWith('PENDING')).length})`,
+              ],
               ['rotations', 'Rotations'],
               ['weekly', 'Weekly & Sundays'],
-              ...(isExec || isHr || isPpc || isSupervisor ? [['audit', 'History']] : []),
+              ...(isExec || isHr || isPpc || isSupervisor || isManager ? [['audit', 'History']] : []),
             ] as Array<[TabKey, string]>
           ).map(([k, label]) => (
             <button
@@ -496,8 +540,22 @@ export function ShiftManagementPage() {
               </thead>
               <tbody className="divide-y divide-zinc-200">
                 {shifts.map((s) => (
-                  <tr key={s.id}>
-                    <td className="px-4 py-2.5 font-medium">{s.code}</td>
+                  <tr
+                    key={s.id}
+                    onClick={() =>
+                      setSelectedMasterShiftId(
+                        selectedMasterShiftId === s.id ? null : s.id,
+                      )
+                    }
+                    className={`cursor-pointer transition ${
+                      selectedMasterShiftId === s.id
+                        ? 'bg-indigo-50/70'
+                        : 'hover:bg-zinc-50'
+                    }`}
+                  >
+                    <td className="px-4 py-2.5 font-medium text-indigo-700">
+                      {s.code}
+                    </td>
                     <td className="px-4 py-2.5">
                       {s.name}{' '}
                       {s.isDefault && (
@@ -515,7 +573,10 @@ export function ShiftManagementPage() {
                       {s.isActive ? 'Active' : 'Inactive'}
                     </td>
                     {(isPpc || isHr || isExec) && (
-                      <td className="px-4 py-2.5 space-x-2">
+                      <td
+                        className="px-4 py-2.5 space-x-2"
+                        onClick={(e) => e.stopPropagation()}
+                      >
                         <button
                           type="button"
                           onClick={() => openEditShift(s)}
@@ -550,6 +611,202 @@ export function ShiftManagementPage() {
               </tbody>
             </table>
           </div>
+
+          {selectedMasterShiftId && (() => {
+            const detailShift = shifts.find((s) => s.id === selectedMasterShiftId);
+            if (!detailShift) return null;
+            const shiftAssigns = assignments.filter((a) => a.shiftId === detailShift.id);
+            const ppcInitial = shiftAssigns.filter((a) => a.assignedByRole === 'PPC');
+            const approvedChanges = requests.filter(
+              (r) => r.requestedShiftId === detailShift.id && r.status === 'APPROVED',
+            );
+            const pendingChanges = requests.filter(
+              (r) =>
+                r.requestedShiftId === detailShift.id &&
+                r.status.startsWith('PENDING'),
+            );
+            const rejectedChanges = requests.filter(
+              (r) => r.requestedShiftId === detailShift.id && r.status === 'REJECTED',
+            );
+            const currentEmployees = shiftAssigns.filter((a) => a.isActive);
+            const hasPpcAssignedOnShift = currentEmployees.some(
+              (a) => a.assignedByRole === 'PPC',
+            );
+            const activeGrantForShift = editGrants.find(
+              (g) => g.shiftId === detailShift.id && g.isActiveGrant,
+            );
+            const isLockedForSup =
+              isSupervisor &&
+              !activeGrantForShift &&
+              (hasPpcAssignedOnShift || pendingChanges.length > 0);
+            return (
+              <div className="rounded-lg border border-indigo-200 bg-white p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-semibold text-zinc-900">
+                      {detailShift.name} ({detailShift.code}) — {detailShift.startTime}–{detailShift.endTime}
+                    </h3>
+                    <p className="text-xs text-zinc-500">
+                      Paid Break: {detailShift.paidBreakMinutes} min | Status: {detailShift.isActive ? 'Active' : 'Inactive'}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {isSupervisor && !isLockedForSup && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAssignShiftId(detailShift.id);
+                          setTab('assignments');
+                        }}
+                        className="rounded bg-emerald-600 px-3 py-1 text-xs font-medium text-white hover:bg-emerald-700"
+                      >
+                        Assign Employees
+                      </button>
+                    )}
+                    {(isSupervisor || isPpc || isManager) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedApprovalShiftId(detailShift.id);
+                          setChangeReqShiftId(detailShift.id);
+                          setTab('approvals');
+                        }}
+                        className="rounded bg-indigo-600 px-3 py-1 text-xs font-medium text-white hover:bg-indigo-700"
+                      >
+                        Raise Change Request
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setSelectedMasterShiftId(null)}
+                      className="text-xs text-zinc-500 hover:text-zinc-800"
+                    >
+                      Close
+                    </button>
+                  </div>
+                </div>
+                {isSupervisor && (
+                  <div
+                    className={`rounded border px-3 py-2 text-xs ${
+                      isLockedForSup
+                        ? 'border-amber-200 bg-amber-50 text-amber-800'
+                        : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                    }`}
+                  >
+                    <strong>Supervisor Assignment Status:</strong>{' '}
+                    {isLockedForSup
+                      ? hasPpcAssignedOnShift
+                        ? 'Disabled — PPC has already assigned employees to this shift. Raise a Change Request to modify.'
+                        : `Disabled — ${pendingChanges.length} request(s) pending approval. Raise a Change Request for corrections.`
+                      : activeGrantForShift
+                        ? `Temporarily Enabled by PPC (${activeGrantForShift.permittedTask}).`
+                        : 'Enabled — No PPC assignment exists yet; initial Supervisor assignment is allowed.'}
+                  </div>
+                )}
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-3 text-xs">
+                  <div className="rounded border border-zinc-200 p-3 space-y-1">
+                    <div className="font-semibold text-zinc-800">
+                      PPC Initial Assignments ({ppcInitial.length})
+                    </div>
+                    {ppcInitial.length === 0 ? (
+                      <div className="text-zinc-400">None</div>
+                    ) : (
+                      ppcInitial.map((a) => (
+                        <div key={a.id}>
+                          {a.employee?.employeeCode} — {a.employee?.firstName} {a.employee?.lastName} ({a.effectiveFrom.slice(0, 10)})
+                        </div>
+                      ))
+                    )}
+                  </div>
+                  <div className="rounded border border-zinc-200 p-3 space-y-1">
+                    <div className="font-semibold text-zinc-800">
+                      Approved Changes ({approvedChanges.length})
+                    </div>
+                    {approvedChanges.length === 0 ? (
+                      <div className="text-zinc-400">None</div>
+                    ) : (
+                      approvedChanges.map((r) => (
+                        <div key={r.id} className="space-y-0.5">
+                          <div>
+                            {r.employee?.employeeCode} — {r.reason}
+                          </div>
+                          <div className="text-[11px] text-zinc-500">
+                            By: {formatRoleShortform(r.requestedBy?.category ?? r.requestedByRole)}
+                            {r.managerDecision ? ` | Dept Manager: ${r.managerDecision}` : ''}
+                            {r.hrReviewedBy ? ` | HR` : ''}
+                            {r.finalReviewedBy ? ` | Final: ${formatRoleShortform(r.finalReviewedBy.category)}` : ''}
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                  <div className="rounded border border-zinc-200 p-3 space-y-1">
+                    <div className="font-semibold text-zinc-800">
+                      Current Employees ({currentEmployees.length})
+                    </div>
+                    {currentEmployees.length === 0 ? (
+                      <div className="text-zinc-400">None</div>
+                    ) : (
+                      currentEmployees.map((a) => (
+                        <div key={a.id}>
+                          {a.employee?.employeeCode} — {a.employee?.firstName} {a.employee?.lastName}
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-2 text-xs">
+                  <div className="rounded border border-zinc-200 p-3 space-y-1">
+                    <div className="font-semibold text-zinc-800">
+                      Pending Change Requests ({pendingChanges.length})
+                    </div>
+                    {pendingChanges.length === 0 ? (
+                      <div className="text-zinc-400">None</div>
+                    ) : (
+                      pendingChanges.map((r) => (
+                        <div key={r.id} className="space-y-0.5">
+                          <div className="font-medium">
+                            {r.employee?.employeeCode} — {r.status}
+                          </div>
+                          <div className="text-[11px] text-zinc-500">
+                            By: {formatRoleShortform(r.requestedBy?.category ?? r.requestedByRole)} | Reason: {r.reason}
+                            {r.managerDecision ? ` | Dept Manager: ${r.managerDecision}` : ''}
+                            {r.hrRemarks ? ` | HR: ${r.hrRemarks}` : ''}
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                  <div className="rounded border border-zinc-200 p-3 space-y-1">
+                    <div className="font-semibold text-zinc-800">
+                      Rejected Requests & PPC Action ({rejectedChanges.length})
+                    </div>
+                    {rejectedChanges.length === 0 ? (
+                      <div className="text-zinc-400">None</div>
+                    ) : (
+                      rejectedChanges.map((r) => {
+                        const grant = editGrants.find(
+                          (g) => g.requestId === r.id && g.isActiveGrant,
+                        );
+                        return (
+                          <div key={r.id} className="space-y-0.5">
+                            <div className="font-medium text-red-700">
+                              {r.employee?.employeeCode} — Rejected ({r.finalRemarks || r.reason})
+                            </div>
+                            <div className="text-[11px] text-zinc-500">
+                              {grant
+                                ? `Supervisor Edit Access Enabled: ${grant.permittedTask}`
+                                : 'Awaiting PPC reassignment or edit-access grant'}
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
 
           {editingShiftId && (isPpc || isManager || isHr || isExec) && (
             <form
@@ -652,8 +909,22 @@ export function ShiftManagementPage() {
               >
                 <option value="">Select Employee...</option>
                 {employees.map((emp) => (
-                  <option key={emp.id} value={emp.id}>
+                  <option
+                    key={emp.id}
+                    value={emp.id}
+                    disabled={
+                      emp.eligibilityStatus === 'ALREADY_ASSIGNED' ||
+                      emp.eligibilityStatus === 'TIME_CONFLICT'
+                    }
+                  >
                     {emp.employeeCode} — {emp.firstName} {emp.lastName}
+                    {emp.eligibilityStatus === 'ALREADY_ASSIGNED'
+                      ? ' (Already Assigned)'
+                      : emp.eligibilityStatus === 'TIME_CONFLICT'
+                        ? ` (Time Conflict: ${emp.conflictDetails ?? ''})`
+                        : emp.eligibilityStatus === 'AVAILABLE'
+                          ? ' (Available)'
+                          : ''}
                   </option>
                 ))}
               </select>
@@ -827,13 +1098,215 @@ export function ShiftManagementPage() {
               </tbody>
             </table>
           </div>
+
+          {selectedMasterShiftId && (() => {
+            const detailShift = shifts.find((s) => s.id === selectedMasterShiftId);
+            if (!detailShift) return null;
+            const shiftAssigns = assignments.filter((a) => a.shiftId === detailShift.id);
+            const ppcInitial = shiftAssigns.filter((a) => a.assignedByRole === 'PPC');
+            const approvedChanges = requests.filter(
+              (r) => r.requestedShiftId === detailShift.id && r.status === 'APPROVED',
+            );
+            const pendingChanges = requests.filter(
+              (r) =>
+                r.requestedShiftId === detailShift.id &&
+                r.status.startsWith('PENDING'),
+            );
+            const rejectedChanges = requests.filter(
+              (r) => r.requestedShiftId === detailShift.id && r.status === 'REJECTED',
+            );
+            const currentEmployees = shiftAssigns.filter((a) => a.isActive);
+            const hasPpcAssignedOnShift = currentEmployees.some(
+              (a) => a.assignedByRole === 'PPC',
+            );
+            const activeGrantForShift = editGrants.find(
+              (g) => g.shiftId === detailShift.id && g.isActiveGrant,
+            );
+            const isLockedForSup =
+              isSupervisor &&
+              !activeGrantForShift &&
+              (hasPpcAssignedOnShift || pendingChanges.length > 0);
+            return (
+              <div className="rounded-lg border border-indigo-200 bg-white p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-semibold text-zinc-900">
+                      {detailShift.name} ({detailShift.code}) — {detailShift.startTime}–{detailShift.endTime}
+                    </h3>
+                    <p className="text-xs text-zinc-500">
+                      Paid Break: {detailShift.paidBreakMinutes} min | Status: {detailShift.isActive ? 'Active' : 'Inactive'}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {isSupervisor && !isLockedForSup && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAssignShiftId(detailShift.id);
+                          setTab('assignments');
+                        }}
+                        className="rounded bg-emerald-600 px-3 py-1 text-xs font-medium text-white hover:bg-emerald-700"
+                      >
+                        Assign Employees
+                      </button>
+                    )}
+                    {(isSupervisor || isPpc || isManager) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedApprovalShiftId(detailShift.id);
+                          setChangeReqShiftId(detailShift.id);
+                          setTab('approvals');
+                        }}
+                        className="rounded bg-indigo-600 px-3 py-1 text-xs font-medium text-white hover:bg-indigo-700"
+                      >
+                        Raise Change Request
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setSelectedMasterShiftId(null)}
+                      className="text-xs text-zinc-500 hover:text-zinc-800"
+                    >
+                      Close
+                    </button>
+                  </div>
+                </div>
+                {isSupervisor && (
+                  <div
+                    className={`rounded border px-3 py-2 text-xs ${
+                      isLockedForSup
+                        ? 'border-amber-200 bg-amber-50 text-amber-800'
+                        : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                    }`}
+                  >
+                    <strong>Supervisor Assignment Status:</strong>{' '}
+                    {isLockedForSup
+                      ? hasPpcAssignedOnShift
+                        ? 'Disabled — PPC has already assigned employees to this shift. Raise a Change Request to modify.'
+                        : `Disabled — ${pendingChanges.length} request(s) pending approval. Raise a Change Request for corrections.`
+                      : activeGrantForShift
+                        ? `Temporarily Enabled by PPC (${activeGrantForShift.permittedTask}).`
+                        : 'Enabled — No PPC assignment exists yet; initial Supervisor assignment is allowed.'}
+                  </div>
+                )}
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-3 text-xs">
+                  <div className="rounded border border-zinc-200 p-3 space-y-1">
+                    <div className="font-semibold text-zinc-800">
+                      PPC Initial Assignments ({ppcInitial.length})
+                    </div>
+                    {ppcInitial.length === 0 ? (
+                      <div className="text-zinc-400">None</div>
+                    ) : (
+                      ppcInitial.map((a) => (
+                        <div key={a.id}>
+                          {a.employee?.employeeCode} — {a.employee?.firstName} {a.employee?.lastName} ({a.effectiveFrom.slice(0, 10)})
+                        </div>
+                      ))
+                    )}
+                  </div>
+                  <div className="rounded border border-zinc-200 p-3 space-y-1">
+                    <div className="font-semibold text-zinc-800">
+                      Approved Changes ({approvedChanges.length})
+                    </div>
+                    {approvedChanges.length === 0 ? (
+                      <div className="text-zinc-400">None</div>
+                    ) : (
+                      approvedChanges.map((r) => (
+                        <div key={r.id} className="space-y-0.5">
+                          <div>
+                            {r.employee?.employeeCode} — {r.reason}
+                          </div>
+                          <div className="text-[11px] text-zinc-500">
+                            By: {formatRoleShortform(r.requestedBy?.category ?? r.requestedByRole)}
+                            {r.managerDecision ? ` | Dept Manager: ${r.managerDecision}` : ''}
+                            {r.hrReviewedBy ? ` | HR` : ''}
+                            {r.finalReviewedBy ? ` | Final: ${formatRoleShortform(r.finalReviewedBy.category)}` : ''}
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                  <div className="rounded border border-zinc-200 p-3 space-y-1">
+                    <div className="font-semibold text-zinc-800">
+                      Current Employees ({currentEmployees.length})
+                    </div>
+                    {currentEmployees.length === 0 ? (
+                      <div className="text-zinc-400">None</div>
+                    ) : (
+                      currentEmployees.map((a) => (
+                        <div key={a.id}>
+                          {a.employee?.employeeCode} — {a.employee?.firstName} {a.employee?.lastName}
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-2 text-xs">
+                  <div className="rounded border border-zinc-200 p-3 space-y-1">
+                    <div className="font-semibold text-zinc-800">
+                      Pending Change Requests ({pendingChanges.length})
+                    </div>
+                    {pendingChanges.length === 0 ? (
+                      <div className="text-zinc-400">None</div>
+                    ) : (
+                      pendingChanges.map((r) => (
+                        <div key={r.id} className="space-y-0.5">
+                          <div className="font-medium">
+                            {r.employee?.employeeCode} — {r.status}
+                          </div>
+                          <div className="text-[11px] text-zinc-500">
+                            By: {formatRoleShortform(r.requestedBy?.category ?? r.requestedByRole)} | Reason: {r.reason}
+                            {r.managerDecision ? ` | Dept Manager: ${r.managerDecision}` : ''}
+                            {r.hrRemarks ? ` | HR: ${r.hrRemarks}` : ''}
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                  <div className="rounded border border-zinc-200 p-3 space-y-1">
+                    <div className="font-semibold text-zinc-800">
+                      Rejected Requests & PPC Action ({rejectedChanges.length})
+                    </div>
+                    {rejectedChanges.length === 0 ? (
+                      <div className="text-zinc-400">None</div>
+                    ) : (
+                      rejectedChanges.map((r) => {
+                        const grant = editGrants.find(
+                          (g) => g.requestId === r.id && g.isActiveGrant,
+                        );
+                        return (
+                          <div key={r.id} className="space-y-0.5">
+                            <div className="font-medium text-red-700">
+                              {r.employee?.employeeCode} — Rejected ({r.finalRemarks || r.reason})
+                            </div>
+                            <div className="text-[11px] text-zinc-500">
+                              {grant
+                                ? `Supervisor Edit Access Enabled: ${grant.permittedTask}`
+                                : 'Awaiting PPC reassignment or edit-access grant'}
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
         </div>
       )}
 
-      {tab === 'change-requests' && (isSupervisor || isManager) && (
+      {tab === 'change-requests' && (isPpc || isSupervisor || isManager) && (
         <div className="rounded-lg border border-zinc-200 bg-white p-5 space-y-4">
           <h2 className="text-sm font-semibold text-zinc-800">
-            Submit Shift Change Request ({isSupervisor ? 'Supervisor → PPC' : 'Manager → HR → CEO/CIO'})
+            Submit Shift Change Request (
+            {isPpc
+              ? 'PPC → Manager → HR → CEO/CIO'
+              : isSupervisor
+                ? 'Supervisor → PPC / Manager'
+                : 'Manager → HR → CEO/CIO'}
+            )
           </h2>
           <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
             <select
@@ -977,11 +1450,231 @@ export function ShiftManagementPage() {
       )}
 
       {tab === 'approvals' && (
-        <div className="rounded-lg border border-zinc-200 bg-white divide-y divide-zinc-200">
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+            {shifts.map((s) => {
+              const activeCount = assignments.filter(
+                (a) => a.shiftId === s.id && a.isActive,
+              ).length;
+              const pendingCount = requests.filter(
+                (r) => r.requestedShiftId === s.id && r.status.startsWith('PENDING'),
+              ).length;
+              const isSelected = selectedApprovalShiftId === s.id;
+              return (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => {
+                    const next = isSelected ? null : s.id;
+                    setSelectedApprovalShiftId(next);
+                    if (next) setChangeReqShiftId(next);
+                  }}
+                  className={`rounded-lg border p-3.5 text-left transition ${
+                    isSelected
+                      ? 'border-indigo-500 bg-indigo-50'
+                      : 'border-zinc-200 bg-white hover:border-zinc-300'
+                  }`}
+                >
+                  <div className="text-sm font-semibold text-zinc-900">
+                    {s.name} ({s.startTime}–{s.endTime})
+                  </div>
+                  <div className="mt-1 text-xs text-zinc-600">
+                    Assigned: {activeCount} | Pending Changes: {pendingCount}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          {(isPpc || isSupervisor || isManager) && (
+            <div className="rounded-lg border border-zinc-200 bg-white p-5 space-y-4">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-semibold text-zinc-800">
+                  Submit Shift Change Request (
+                  {isPpc
+                    ? 'PPC → Dept Manager → HR → CEO/CIO'
+                    : isSupervisor
+                      ? 'Prod Sup → PPC / Dept Manager'
+                      : 'Dept Manager → HR → CEO/CIO'}
+                  )
+                </h2>
+                {selectedApprovalShiftId && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedApprovalShiftId(null)}
+                    className="text-xs text-indigo-600 hover:underline"
+                  >
+                    Show All Shifts
+                  </button>
+                )}
+              </div>
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+                <select
+                  value={changeReqShiftId}
+                  onChange={(e) => setChangeReqShiftId(e.target.value)}
+                  className="rounded border border-zinc-300 px-2.5 py-1.5 text-sm"
+                >
+                  <option value="">Select Replacement Shift...</option>
+                  {shifts
+                    .filter((s) => s.isActive)
+                    .map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name} ({s.startTime}–{s.endTime})
+                      </option>
+                    ))}
+                </select>
+                <input
+                  type="date"
+                  value={changeReqFrom}
+                  onChange={(e) => setChangeReqFrom(e.target.value)}
+                  className="rounded border border-zinc-300 px-2.5 py-1.5 text-sm"
+                />
+                <input
+                  type="date"
+                  value={changeReqTo}
+                  onChange={(e) => setChangeReqTo(e.target.value)}
+                  className="rounded border border-zinc-300 px-2.5 py-1.5 text-sm"
+                />
+              </div>
+              <input
+                type="text"
+                placeholder="Mandatory reason for shift change (min 3 characters)..."
+                value={changeReqReason}
+                onChange={(e) => setChangeReqReason(e.target.value)}
+                className="w-full rounded border border-zinc-300 px-2.5 py-1.5 text-sm"
+              />
+              <input
+                type="text"
+                placeholder="Search employees by name or ID..."
+                value={changeReqSearch}
+                onChange={(e) => setChangeReqSearch(e.target.value)}
+                className="w-full rounded border border-zinc-300 px-2.5 py-1.5 text-sm"
+              />
+              <div className="max-h-44 overflow-y-auto rounded border border-zinc-200 divide-y divide-zinc-100">
+                {employees
+                  .filter((emp) => {
+                    const q = changeReqSearch.trim().toLowerCase();
+                    return (
+                      !q ||
+                      emp.employeeCode.toLowerCase().includes(q) ||
+                      `${emp.firstName} ${emp.lastName}`.toLowerCase().includes(q)
+                    );
+                  })
+                  .map((emp) => {
+                    const currentAssign = assignments.find(
+                      (a) => a.employeeId === emp.id && a.isActive,
+                    );
+                    return (
+                      <label
+                        key={emp.id}
+                        className="flex items-center justify-between px-3 py-2 text-sm hover:bg-zinc-50 cursor-pointer"
+                      >
+                        <span className="flex items-center gap-2">
+                          <input
+                            type="checkbox"
+                            checked={changeReqEmpIds.includes(emp.id)}
+                            onChange={() =>
+                              setChangeReqEmpIds((prev) =>
+                                prev.includes(emp.id)
+                                  ? prev.filter((id) => id !== emp.id)
+                                  : [...prev, emp.id],
+                              )
+                            }
+                          />
+                          <span className="font-medium">{emp.employeeCode}</span>
+                          <span>
+                            {emp.firstName} {emp.lastName}
+                          </span>
+                        </span>
+                        <span className="text-xs text-zinc-500">
+                          {currentAssign
+                            ? `Assigned: ${currentAssign.shift.name} (${formatRoleShortform(currentAssign.assignedByRole)})`
+                            : 'Unassigned'}
+                        </span>
+                      </label>
+                    );
+                  })}
+              </div>
+              <button
+                type="button"
+                disabled={submittingChangeReq}
+                onClick={async () => {
+                  setError(null);
+                  setSuccess(null);
+                  if (changeReqEmpIds.length === 0) {
+                    setError('Select at least one employee.');
+                    return;
+                  }
+                  if (!changeReqShiftId) {
+                    setError('Select a replacement shift.');
+                    return;
+                  }
+                  if (changeReqReason.trim().length < 3) {
+                    setError('Mandatory reason must be at least 3 characters.');
+                    return;
+                  }
+                  setSubmittingChangeReq(true);
+                  try {
+                    await createBulkShiftChangeRequests({
+                      employeeIds: changeReqEmpIds,
+                      requestedShiftId: changeReqShiftId,
+                      effectiveFrom: changeReqFrom,
+                      effectiveTo: changeReqTo || undefined,
+                      reason: changeReqReason.trim(),
+                    });
+                    setSuccess(`Submitted ${changeReqEmpIds.length} shift change request(s).`);
+                    setChangeReqEmpIds([]);
+                    setChangeReqReason('');
+                    await loadAll();
+                  } catch (err: unknown) {
+                    const msg =
+                      (err as { response?: { data?: { message?: string | string[] } } })
+                        ?.response?.data?.message ?? 'Failed to submit change request.';
+                    setError(Array.isArray(msg) ? msg.join(', ') : msg);
+                  } finally {
+                    setSubmittingChangeReq(false);
+                  }
+                }}
+                className="rounded-md bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+              >
+                {submittingChangeReq
+                  ? 'Submitting...'
+                  : `Submit Change Request (${changeReqEmpIds.length} selected)`}
+              </button>
+            </div>
+          )}
+
+          <div className="flex flex-wrap gap-2 text-xs">
+            <span className="rounded bg-amber-100 px-2.5 py-1 font-medium text-amber-800">
+              PPC → Manager: {requests.filter((r) => r.workflowKind === 'PPC_TO_MANAGER_HR_EXEC' && r.status === 'PENDING_MANAGER').length}
+            </span>
+            <span className="rounded bg-amber-100 px-2.5 py-1 font-medium text-amber-800">
+              Supervisor → Manager: {requests.filter((r) => r.workflowKind === 'MANAGER_TO_HR_EXEC' && r.status === 'PENDING_MANAGER').length}
+            </span>
+            <span className="rounded bg-indigo-100 px-2.5 py-1 font-medium text-indigo-800">
+              Supervisor → PPC: {requests.filter((r) => r.status === 'PENDING_PPC').length}
+            </span>
+            <span className="rounded bg-blue-100 px-2.5 py-1 font-medium text-blue-800">
+              Awaiting HR: {requests.filter((r) => r.status === 'PENDING_HR').length}
+            </span>
+            <span className="rounded bg-purple-100 px-2.5 py-1 font-medium text-purple-800">
+              Awaiting CEO/CIO: {requests.filter((r) => r.status === 'PENDING_EXECUTIVE').length}
+            </span>
+            <span className="rounded bg-zinc-100 px-2.5 py-1 font-medium text-zinc-700">
+              Completed / Rejected: {requests.filter((r) => r.status === 'APPROVED' || r.status === 'REJECTED').length}
+            </span>
+          </div>
+          <div className="rounded-lg border border-zinc-200 bg-white divide-y divide-zinc-200">
           {requests.length === 0 ? (
             <div className="p-6 text-sm text-zinc-500">No shift change requests.</div>
           ) : (
-            requests.map((r) => (
+            requests
+              .filter(
+                (r) =>
+                  !selectedApprovalShiftId ||
+                  r.requestedShiftId === selectedApprovalShiftId,
+              )
+              .map((r) => (
               <div key={r.id} className="p-4 flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <div className="text-sm font-semibold text-zinc-900">
@@ -993,6 +1686,16 @@ export function ShiftManagementPage() {
                     {r.effectiveFrom.slice(0, 10)}
                   </div>
                   <div className="text-xs text-zinc-700 mt-1">Reason: {r.reason}</div>
+                  {r.managerDecision && (
+                    <div className="text-xs text-zinc-500">
+                      Manager: {r.managerDecision} {r.managerRemarks ? `— ${r.managerRemarks}` : ''}
+                    </div>
+                  )}
+                  {r.proposalVersions && r.proposalVersions.length > 1 && (
+                    <div className="text-[11px] text-indigo-700 mt-0.5">
+                      Versions: {r.proposalVersions.map((v) => `v${v.version} (${v.stage})`).join(' → ')}
+                    </div>
+                  )}
                   {r.hrReviewedBy && (
                     <div className="text-xs text-zinc-500">
                       HR ({r.hrReviewedBy.username}): {r.hrRemarks || 'Reviewed'}
@@ -1006,6 +1709,93 @@ export function ShiftManagementPage() {
                   )}
                 </div>
                 <div className="flex flex-col items-end gap-2">
+                  {isManager && r.status === 'PENDING_MANAGER' && (
+                    <div className="flex flex-col items-end gap-2">
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void managerReviewShiftChangeRequest(r.id, {
+                              decision: 'APPROVED',
+                            }).then(loadAll)
+                          }
+                          className="rounded bg-emerald-600 px-3 py-1 text-xs font-medium text-white"
+                        >
+                          Manager Approve → HR
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (adjustingReqId === r.id) {
+                              setAdjustingReqId(null);
+                            } else {
+                              setAdjustingReqId(r.id);
+                              setAdjustShiftId(r.requestedShiftId);
+                              setAdjustReason('');
+                            }
+                          }}
+                          className="rounded bg-amber-600 px-3 py-1 text-xs font-medium text-white"
+                        >
+                          {adjustingReqId === r.id ? 'Cancel' : 'Adjust & Forward'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void managerReviewShiftChangeRequest(r.id, {
+                              decision: 'REJECTED',
+                            }).then(loadAll)
+                          }
+                          className="rounded bg-red-600 px-3 py-1 text-xs font-medium text-white"
+                        >
+                          Manager Reject → HR
+                        </button>
+                      </div>
+                      {adjustingReqId === r.id && (
+                        <div className="flex flex-wrap items-center gap-2 rounded border border-amber-200 bg-amber-50 p-2">
+                          <select
+                            value={adjustShiftId}
+                            onChange={(e) => setAdjustShiftId(e.target.value)}
+                            className="rounded border border-zinc-300 px-2 py-1 text-xs"
+                          >
+                            {shifts
+                              .filter((s) => s.isActive)
+                              .map((s) => (
+                                <option key={s.id} value={s.id}>
+                                  {s.name} ({s.startTime}–{s.endTime})
+                                </option>
+                              ))}
+                          </select>
+                          <input
+                            type="text"
+                            placeholder="Mandatory adjustment reason..."
+                            value={adjustReason}
+                            onChange={(e) => setAdjustReason(e.target.value)}
+                            className="rounded border border-zinc-300 px-2 py-1 text-xs w-52"
+                          />
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              setError(null);
+                              if (adjustReason.trim().length < 3) {
+                                setError('Mandatory adjustment reason (min 3 chars) is required.');
+                                return;
+                              }
+                              await managerReviewShiftChangeRequest(r.id, {
+                                decision: 'APPROVED',
+                                modifiedShiftId: adjustShiftId,
+                                modificationReason: adjustReason.trim(),
+                              });
+                              setAdjustingReqId(null);
+                              await loadAll();
+                            }}
+                            className="rounded bg-emerald-700 px-2.5 py-1 text-xs font-medium text-white"
+                          >
+                            Confirm & Forward
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
                   {isPpc && r.status === 'PENDING_PPC' && (
                     <>
                       <div className="flex gap-2">
@@ -1042,6 +1832,24 @@ export function ShiftManagementPage() {
                         >
                           PPC Reject
                         </button>
+                        {r.requestedBy?.id && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (grantReqId === r.id) {
+                                setGrantReqId(null);
+                              } else {
+                                setGrantReqId(r.id);
+                                setGrantTask('Revise shift assignment proposal');
+                                setGrantReason('');
+                                setGrantExpiry('');
+                              }
+                            }}
+                            className="rounded bg-indigo-600 px-3 py-1 text-xs font-medium text-white"
+                          >
+                            {grantReqId === r.id ? 'Cancel Grant' : 'Enable Supervisor Edit Access'}
+                          </button>
+                        )}
                       </div>
                       {ppcEditingReqId === r.id && (
                         <div className="mt-2 flex flex-wrap items-center gap-2 rounded border border-amber-200 bg-amber-50 p-2">
@@ -1092,53 +1900,426 @@ export function ShiftManagementPage() {
                     </>
                   )}
                   {isHr && r.status === 'PENDING_HR' && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void reviewShiftChangeRequest(r.id, 'hr', 'approve').then(loadAll)
-                        }
-                        className="rounded bg-emerald-600 px-3 py-1 text-xs font-medium text-white"
-                      >
-                        HR Approve
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void reviewShiftChangeRequest(r.id, 'hr', 'reject').then(loadAll)
-                        }
-                        className="rounded bg-red-600 px-3 py-1 text-xs font-medium text-white"
-                      >
-                        HR Reject
-                      </button>
-                    </>
+                    <div className="flex flex-col items-end gap-2">
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void reviewShiftChangeRequest(r.id, 'hr', 'approve').then(loadAll)
+                          }
+                          className="rounded bg-emerald-600 px-3 py-1 text-xs font-medium text-white"
+                        >
+                          HR Approve
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (adjustingReqId === r.id) {
+                              setAdjustingReqId(null);
+                            } else {
+                              setAdjustingReqId(r.id);
+                              setAdjustShiftId(
+                                r.proposalVersions?.[r.proposalVersions.length - 1]?.shiftId ??
+                                  r.requestedShiftId,
+                              );
+                              setAdjustReason('');
+                            }
+                          }}
+                          className="rounded bg-amber-600 px-3 py-1 text-xs font-medium text-white"
+                        >
+                          {adjustingReqId === r.id ? 'Cancel' : 'Adjust & Approve'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void reviewShiftChangeRequest(r.id, 'hr', 'reject').then(loadAll)
+                          }
+                          className="rounded bg-red-600 px-3 py-1 text-xs font-medium text-white"
+                        >
+                          HR Reject
+                        </button>
+                      </div>
+                      {adjustingReqId === r.id && (
+                        <div className="flex flex-wrap items-center gap-2 rounded border border-amber-200 bg-amber-50 p-2">
+                          <select
+                            value={adjustShiftId}
+                            onChange={(e) => setAdjustShiftId(e.target.value)}
+                            className="rounded border border-zinc-300 px-2 py-1 text-xs"
+                          >
+                            {shifts
+                              .filter((s) => s.isActive)
+                              .map((s) => (
+                                <option key={s.id} value={s.id}>
+                                  {s.name} ({s.startTime}–{s.endTime})
+                                </option>
+                              ))}
+                          </select>
+                          <input
+                            type="text"
+                            placeholder="Mandatory adjustment reason..."
+                            value={adjustReason}
+                            onChange={(e) => setAdjustReason(e.target.value)}
+                            className="rounded border border-zinc-300 px-2 py-1 text-xs w-52"
+                          />
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              setError(null);
+                              if (adjustReason.trim().length < 3) {
+                                setError('Mandatory adjustment reason (min 3 chars) is required.');
+                                return;
+                              }
+                              await reviewShiftChangeRequest(r.id, 'hr', 'approve', undefined, {
+                                modifiedShiftId: adjustShiftId,
+                                modificationReason: adjustReason.trim(),
+                              });
+                              setAdjustingReqId(null);
+                              await loadAll();
+                            }}
+                            className="rounded bg-emerald-700 px-2.5 py-1 text-xs font-medium text-white"
+                          >
+                            Confirm HR Adjustment
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   )}
                   {isExec && r.status === 'PENDING_EXECUTIVE' && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void reviewShiftChangeRequest(r.id, 'executive', 'approve').then(loadAll)
-                        }
-                        className="rounded bg-emerald-600 px-3 py-1 text-xs font-medium text-white"
-                      >
-                        Final Approve
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void reviewShiftChangeRequest(r.id, 'executive', 'reject').then(loadAll)
-                        }
-                        className="rounded bg-red-600 px-3 py-1 text-xs font-medium text-white"
-                      >
-                        Final Reject
-                      </button>
-                    </>
+                    <div className="flex flex-col items-end gap-2">
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void reviewShiftChangeRequest(r.id, 'executive', 'approve').then(loadAll)
+                          }
+                          className="rounded bg-emerald-600 px-3 py-1 text-xs font-medium text-white"
+                        >
+                          Final Approve
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (adjustingReqId === r.id) {
+                              setAdjustingReqId(null);
+                            } else {
+                              setAdjustingReqId(r.id);
+                              setAdjustShiftId(
+                                r.proposalVersions?.[r.proposalVersions.length - 1]?.shiftId ??
+                                  r.requestedShiftId,
+                              );
+                              setAdjustReason('');
+                            }
+                          }}
+                          className="rounded bg-amber-600 px-3 py-1 text-xs font-medium text-white"
+                        >
+                          {adjustingReqId === r.id ? 'Cancel' : 'Adjust & Final Approve'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (execRejectReqId === r.id) {
+                              setExecRejectReqId(null);
+                            } else {
+                              setExecRejectReqId(r.id);
+                              setExecRejectReason('');
+                            }
+                          }}
+                          className="rounded bg-red-600 px-3 py-1 text-xs font-medium text-white"
+                        >
+                          {execRejectReqId === r.id ? 'Cancel Reject' : 'Final Reject'}
+                        </button>
+                      </div>
+                      {execRejectReqId === r.id && (
+                        <div className="flex flex-wrap items-center gap-2 rounded border border-red-200 bg-red-50 p-2">
+                          <input
+                            type="text"
+                            placeholder="Mandatory rejection reason (min 3 chars)..."
+                            value={execRejectReason}
+                            onChange={(e) => setExecRejectReason(e.target.value)}
+                            className="rounded border border-zinc-300 px-2 py-1 text-xs w-56"
+                          />
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              setError(null);
+                              if (execRejectReason.trim().length < 3) {
+                                setError('Mandatory rejection reason (min 3 chars) is required.');
+                                return;
+                              }
+                              await reviewShiftChangeRequest(
+                                r.id,
+                                'executive',
+                                'reject',
+                                execRejectReason.trim(),
+                              );
+                              setExecRejectReqId(null);
+                              await loadAll();
+                            }}
+                            className="rounded bg-red-700 px-2.5 py-1 text-xs font-medium text-white"
+                          >
+                            Confirm Final Reject
+                          </button>
+                        </div>
+                      )}
+                      {adjustingReqId === r.id && (
+                        <div className="flex flex-wrap items-center gap-2 rounded border border-amber-200 bg-amber-50 p-2">
+                          <select
+                            value={adjustShiftId}
+                            onChange={(e) => setAdjustShiftId(e.target.value)}
+                            className="rounded border border-zinc-300 px-2 py-1 text-xs"
+                          >
+                            {shifts
+                              .filter((s) => s.isActive)
+                              .map((s) => (
+                                <option key={s.id} value={s.id}>
+                                  {s.name} ({s.startTime}–{s.endTime})
+                                </option>
+                              ))}
+                          </select>
+                          <input
+                            type="text"
+                            placeholder="Mandatory adjustment reason..."
+                            value={adjustReason}
+                            onChange={(e) => setAdjustReason(e.target.value)}
+                            className="rounded border border-zinc-300 px-2 py-1 text-xs w-52"
+                          />
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              setError(null);
+                              if (adjustReason.trim().length < 3) {
+                                setError('Mandatory adjustment reason (min 3 chars) is required.');
+                                return;
+                              }
+                              await reviewShiftChangeRequest(r.id, 'executive', 'approve', undefined, {
+                                modifiedShiftId: adjustShiftId,
+                                modificationReason: adjustReason.trim(),
+                              });
+                              setAdjustingReqId(null);
+                              await loadAll();
+                            }}
+                            className="rounded bg-emerald-700 px-2.5 py-1 text-xs font-medium text-white"
+                          >
+                            Confirm Final Adjustment
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   )}
+                  {isPpc && r.status === 'REJECTED' && (
+                    <div className="flex flex-col items-end gap-2">
+                      <span className="rounded bg-red-100 px-2 py-0.5 text-[11px] font-semibold text-red-800">
+                        PPC Action Required (Rejected)
+                      </span>
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (ppcResubmitReqId === r.id) {
+                              setPpcResubmitReqId(null);
+                            } else {
+                              setPpcResubmitReqId(r.id);
+                              setPpcResubmitShiftId(r.requestedShiftId);
+                              setPpcResubmitReason('');
+                            }
+                          }}
+                          className="rounded bg-indigo-600 px-3 py-1 text-xs font-medium text-white"
+                        >
+                          {ppcResubmitReqId === r.id ? 'Cancel' : 'PPC Reassign & Resubmit'}
+                        </button>
+                        {r.requestedBy?.id && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (grantReqId === r.id) {
+                                setGrantReqId(null);
+                              } else {
+                                setGrantReqId(r.id);
+                                setGrantTask('Revise rejected shift assignment');
+                                setGrantReason('');
+                                setGrantExpiry('');
+                              }
+                            }}
+                            className="rounded bg-amber-600 px-3 py-1 text-xs font-medium text-white"
+                          >
+                            {grantReqId === r.id ? 'Cancel Grant' : 'Enable Supervisor Edit Access'}
+                          </button>
+                        )}
+                      </div>
+                      {ppcResubmitReqId === r.id && (
+                        <div className="flex flex-wrap items-center gap-2 rounded border border-indigo-200 bg-indigo-50 p-2">
+                          <select
+                            value={ppcResubmitShiftId}
+                            onChange={(e) => setPpcResubmitShiftId(e.target.value)}
+                            className="rounded border border-zinc-300 px-2 py-1 text-xs"
+                          >
+                            {shifts
+                              .filter((s) => s.isActive)
+                              .map((s) => (
+                                <option key={s.id} value={s.id}>
+                                  {s.name} ({s.startTime}–{s.endTime})
+                                </option>
+                              ))}
+                          </select>
+                          <input
+                            type="text"
+                            placeholder="Mandatory explanation..."
+                            value={ppcResubmitReason}
+                            onChange={(e) => setPpcResubmitReason(e.target.value)}
+                            className="rounded border border-zinc-300 px-2 py-1 text-xs w-52"
+                          />
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              setError(null);
+                              if (ppcResubmitReason.trim().length < 3) {
+                                setError('Mandatory explanation (min 3 chars) is required.');
+                                return;
+                              }
+                              await ppcResubmitRejectedRequest(r.id, {
+                                modifiedShiftId: ppcResubmitShiftId,
+                                reason: ppcResubmitReason.trim(),
+                              });
+                              setPpcResubmitReqId(null);
+                              setSuccess('Revised proposal resubmitted to Dept Manager → HR → CEO/CIO.');
+                              await loadAll();
+                            }}
+                            className="rounded bg-indigo-700 px-2.5 py-1 text-xs font-medium text-white"
+                          >
+                            Submit to Manager
+                          </button>
+                        </div>
+                      )}
+                      {grantReqId === r.id && r.requestedBy?.id && (
+                        <div className="flex flex-wrap items-center gap-2 rounded border border-amber-200 bg-amber-50 p-2">
+                          <input
+                            type="text"
+                            placeholder="Permitted task..."
+                            value={grantTask}
+                            onChange={(e) => setGrantTask(e.target.value)}
+                            className="rounded border border-zinc-300 px-2 py-1 text-xs w-44"
+                          />
+                          <input
+                            type="text"
+                            placeholder="Reason for enabling access..."
+                            value={grantReason}
+                            onChange={(e) => setGrantReason(e.target.value)}
+                            className="rounded border border-zinc-300 px-2 py-1 text-xs w-48"
+                          />
+                          <input
+                            type="datetime-local"
+                            value={grantExpiry}
+                            onChange={(e) => setGrantExpiry(e.target.value)}
+                            className="rounded border border-zinc-300 px-2 py-1 text-xs"
+                          />
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              setError(null);
+                              if (grantReason.trim().length < 3 || !grantTask.trim()) {
+                                setError('Permitted task and mandatory reason (min 3 chars) are required.');
+                                return;
+                              }
+                              await enableSupervisorEditAccess(r.id, {
+                                supervisorUserId: r.requestedBy!.id,
+                                permittedTask: grantTask.trim(),
+                                reason: grantReason.trim(),
+                                expiresAt: grantExpiry ? new Date(grantExpiry).toISOString() : undefined,
+                              });
+                              setGrantReqId(null);
+                              setSuccess('Temporary Supervisor edit access enabled.');
+                              await loadAll();
+                            }}
+                            className="rounded bg-amber-700 px-2.5 py-1 text-xs font-medium text-white"
+                          >
+                            Grant Access
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  {isSupervisor &&
+                    (r.status === 'REJECTED' || r.status === 'PENDING_PPC') &&
+                    (() => {
+                      const activeGrant = editGrants.find(
+                        (g) => g.requestId === r.id && g.isActiveGrant,
+                      );
+                      if (!activeGrant) return null;
+                      return (
+                        <div className="flex flex-col items-end gap-2">
+                          <span className="rounded bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">
+                            Temporary Edit Access: {activeGrant.permittedTask}
+                            {activeGrant.expiresAt
+                              ? ` (Expires: ${new Date(activeGrant.expiresAt).toLocaleString()})`
+                              : ' (Single-use)'}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (supResubmitReqId === r.id) {
+                                setSupResubmitReqId(null);
+                              } else {
+                                setSupResubmitReqId(r.id);
+                                setSupResubmitShiftId(r.requestedShiftId);
+                                setSupResubmitReason('');
+                              }
+                            }}
+                            className="rounded bg-indigo-600 px-3 py-1 text-xs font-medium text-white"
+                          >
+                            {supResubmitReqId === r.id ? 'Cancel' : 'Edit & Resubmit to Manager'}
+                          </button>
+                          {supResubmitReqId === r.id && (
+                            <div className="flex flex-wrap items-center gap-2 rounded border border-indigo-200 bg-indigo-50 p-2">
+                              <select
+                                value={supResubmitShiftId}
+                                onChange={(e) => setSupResubmitShiftId(e.target.value)}
+                                className="rounded border border-zinc-300 px-2 py-1 text-xs"
+                              >
+                                {shifts
+                                  .filter((s) => s.isActive)
+                                  .map((s) => (
+                                    <option key={s.id} value={s.id}>
+                                      {s.name} ({s.startTime}–{s.endTime})
+                                    </option>
+                                  ))}
+                              </select>
+                              <input
+                                type="text"
+                                placeholder="Mandatory explanation..."
+                                value={supResubmitReason}
+                                onChange={(e) => setSupResubmitReason(e.target.value)}
+                                className="rounded border border-zinc-300 px-2 py-1 text-xs w-52"
+                              />
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  setError(null);
+                                  if (supResubmitReason.trim().length < 3) {
+                                    setError('Mandatory explanation (min 3 chars) is required.');
+                                    return;
+                                  }
+                                  await supervisorResubmitRejectedRequest(r.id, {
+                                    modifiedShiftId: supResubmitShiftId,
+                                    reason: supResubmitReason.trim(),
+                                  });
+                                  setSupResubmitReqId(null);
+                                  setSuccess('Revised proposal resubmitted to Dept Manager → HR → CEO/CIO.');
+                                  await loadAll();
+                                }}
+                                className="rounded bg-indigo-700 px-2.5 py-1 text-xs font-medium text-white"
+                              >
+                                Resubmit
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
                 </div>
               </div>
             ))
           )}
+          </div>
         </div>
       )}
 
@@ -1434,7 +2615,119 @@ export function ShiftManagementPage() {
       )}
 
       {tab === 'audit' && (
-        <div className="rounded-lg border border-zinc-200 bg-white overflow-hidden">
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+            {shifts.map((s) => {
+              const shiftAssigns = assignments.filter((a) => a.shiftId === s.id);
+              const ppcInitialCount = shiftAssigns.filter(
+                (a) => a.assignedByRole === 'PPC',
+              ).length;
+              const approvedChanges = requests.filter(
+                (r) => r.requestedShiftId === s.id && r.status === 'APPROVED',
+              ).length;
+              const pendingChanges = requests.filter(
+                (r) =>
+                  r.requestedShiftId === s.id &&
+                  r.status !== 'APPROVED' &&
+                  r.status !== 'REJECTED',
+              ).length;
+              const isSelected = selectedHistoryShiftId === s.id;
+              return (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() =>
+                    setSelectedHistoryShiftId(isSelected ? null : s.id)
+                  }
+                  className={`rounded-lg border p-4 text-left transition ${
+                    isSelected
+                      ? 'border-indigo-500 bg-indigo-50'
+                      : 'border-zinc-200 bg-white hover:border-zinc-300'
+                  }`}
+                >
+                  <div className="text-sm font-semibold text-zinc-900">
+                    {s.name} ({s.startTime}–{s.endTime})
+                  </div>
+                  <div className="mt-1 text-xs text-zinc-600 space-y-0.5">
+                    <div>Original PPC assignments: {ppcInitialCount}</div>
+                    <div>Approved changes: {approvedChanges}</div>
+                    <div>Pending changes: {pendingChanges}</div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          {selectedHistoryShiftId && (
+            <div className="rounded-lg border border-indigo-200 bg-white p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-semibold text-zinc-900">
+                  Shift Timeline:{' '}
+                  {shifts.find((s) => s.id === selectedHistoryShiftId)?.name}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setSelectedHistoryShiftId(null)}
+                  className="text-xs text-zinc-500 hover:text-zinc-800"
+                >
+                  Close
+                </button>
+              </div>
+              <div className="space-y-2 text-xs">
+                <div className="font-medium text-zinc-700">
+                  Current & Original Assignments
+                </div>
+                {assignments
+                  .filter((a) => a.shiftId === selectedHistoryShiftId)
+                  .map((a) => (
+                    <div
+                      key={a.id}
+                      className="flex justify-between rounded border border-zinc-100 bg-zinc-50 px-3 py-1.5"
+                    >
+                      <span>
+                        {a.employee?.employeeCode} — {a.employee?.firstName}{' '}
+                        {a.employee?.lastName} ({a.assignedByRole})
+                      </span>
+                      <span>
+                        {a.effectiveFrom.slice(0, 10)}{' '}
+                        {a.isActive ? '• Active' : '• Ended'}
+                      </span>
+                    </div>
+                  ))}
+                <div className="font-medium text-zinc-700 pt-2">
+                  Change Requests & Approvals
+                </div>
+                {requests
+                  .filter((r) => r.requestedShiftId === selectedHistoryShiftId)
+                  .map((r) => (
+                    <div
+                      key={r.id}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded border border-zinc-100 bg-zinc-50 px-3 py-1.5"
+                    >
+                      <div>
+                        <div>
+                          {r.employee?.employeeCode} — {r.reason}
+                        </div>
+                        <div className="text-[11px] text-zinc-500">
+                          Requested by: {formatRoleShortform(r.requestedBy?.category ?? r.requestedByRole)}
+                          {r.managerDecision ? ` | Dept Manager: ${r.managerDecision}` : ''}
+                          {r.hrReviewedBy ? ` | HR: ${formatRoleShortform(r.hrReviewedBy.category)}` : ''}
+                          {r.finalReviewedBy ? ` | Final: ${formatRoleShortform(r.finalReviewedBy.category)}` : ''}
+                          {r.proposalVersions && r.proposalVersions.length > 0
+                            ? ` | Versions: ${r.proposalVersions
+                                .map((v) => `v${v.version}: ${formatRoleShortform(v.stage)}`)
+                                .join(' → ')}`
+                            : ''}
+                        </div>
+                      </div>
+                      <span className="font-medium">{r.status}</span>
+                    </div>
+                  ))}
+              </div>
+            </div>
+          )}
+
+          <div className="rounded-lg border border-zinc-200 bg-white overflow-hidden">
           <table className="min-w-full divide-y divide-zinc-200 text-xs">
             <thead className="bg-zinc-50 text-left font-medium text-zinc-500">
               <tr>
@@ -1459,6 +2752,7 @@ export function ShiftManagementPage() {
               ))}
             </tbody>
           </table>
+          </div>
         </div>
       )}
     </div>
