@@ -19,6 +19,17 @@ import { EmployeeDocumentsPage } from './pages/employee/documents/EmployeeDocume
 import { EmployeeLeavePage } from './pages/employee/leave/EmployeeLeavePage';
 import { EmployeeOvertimePage } from './pages/employee/overtime/EmployeeOvertimePage';
 import { EmployeeAdvancePage } from './pages/employee/advance/EmployeeAdvancePage';
+import { EmployeePayrollPage } from './pages/employee/payroll/EmployeePayrollPage';
+import { HRPayrollPage } from './pages/hr/payroll/HRPayrollPage';
+import { CEOPayrollPage } from './pages/ceo/payroll/CEOPayrollPage';
+
+function PayrollRoleDispatcher() {
+  const { user } = useAuth();
+  if (user?.category === 'HR') return <HRPayrollPage />;
+  if (user?.category === 'CEO' || user?.category === 'CIO') return <CEOPayrollPage />;
+  if (user?.category === 'EMPLOYEE') return <EmployeePayrollPage />;
+  return <Navigate to="/dashboard" replace />;
+}
 import { ManagerAdvancePage } from './pages/manager/advance/ManagerAdvancePage';
 import { ManagerOvertimePage } from './pages/manager/overtime/ManagerOvertimePage';
 import { EmployeeProfilePage } from './pages/EmployeeProfilePage';
@@ -87,6 +98,14 @@ export function App() {
               element={
                 <RoleRoute allowedCategories={['EMPLOYEE']}>
                   <EmployeeAdvancePage />
+                </RoleRoute>
+              }
+            />
+            <Route
+              path="payroll"
+              element={
+                <RoleRoute allowedCategories={['EMPLOYEE']}>
+                  <EmployeePayrollPage />
                 </RoleRoute>
               }
             />
@@ -255,7 +274,9 @@ export function App() {
                 item.path !== '/designations' &&
                 item.path !== '/attendance' &&
                 item.path !== '/shifts' &&
-                item.path !== '/leave',
+                item.path !== '/leave' &&
+                item.path !== '/payroll' &&
+                item.path !== '/advances',
             ).map((item) => (
               <Route
                 key={item.path}
@@ -268,8 +289,58 @@ export function App() {
                 }
               />
             ))}
+            <Route
+              path="/payroll"
+              element={
+                <RoleRoute allowedCategories={['HR', 'CEO', 'CIO', 'EMPLOYEE']}>
+                  <PayrollRoleDispatcher />
+                </RoleRoute>
+              }
+            />
+            <Route
+              path="/advances"
+              element={
+                <RoleRoute
+                  allowedCategories={[
+                    'HR',
+                    'CEO',
+                    'CIO',
+                    'MANAGER',
+                    'PPC',
+                    'SUPERVISOR',
+                    'EMPLOYEE',
+                  ]}
+                >
+                  <AdvanceRoleDispatcher />
+                </RoleRoute>
+              }
+            />
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
+          <Route
+            path="/hr/payroll"
+            element={
+              <RoleRoute allowedCategories={['HR']}>
+                <HRPayrollPage />
+              </RoleRoute>
+            }
+          />
+          <Route
+            path="/ceo/payroll"
+            element={
+              <RoleRoute allowedCategories={['CEO', 'CIO']}>
+                <CEOPayrollPage />
+              </RoleRoute>
+            }
+          />
+          <Route
+            path="/cio/payroll"
+            element={
+              <RoleRoute allowedCategories={['CEO', 'CIO']}>
+                <CEOPayrollPage />
+              </RoleRoute>
+            }
+          />
         </Routes>
       </BrowserRouter>
     </AuthProvider>
