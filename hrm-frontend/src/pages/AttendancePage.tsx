@@ -31,7 +31,9 @@ import {
   fetchAttendanceById,
   fetchAttendanceList,
   fetchAttendanceSummary,
+  fetchCompanyGracePeriodSetting,
   fetchEmployeeAttendance,
+  updateCompanyGracePeriodSetting,
   importAttendanceCsv,
   recordCheckIn,
   recordCheckOut,
@@ -68,12 +70,16 @@ function StatusBadge({ status }: { status: AttendanceStatus }) {
     LATE: 'bg-yellow-100 text-yellow-900',
     HALF_DAY: 'bg-amber-100 text-amber-800',
     ON_LEAVE: 'bg-zinc-200 text-zinc-800',
+    CANCELLED: 'bg-zinc-200 text-zinc-700',
+  };
+  const labelMap: Partial<Record<AttendanceStatus, string>> = {
+    CANCELLED: 'Cancelled (Overnight Reassociated)',
   };
   return (
     <span
       className={`inline-flex rounded px-2 py-0.5 text-xs font-semibold ${map[status]}`}
     >
-      {status}
+      {labelMap[status] ?? status}
     </span>
   );
 }
@@ -128,6 +134,47 @@ export function AttendancePage() {
   const [punchModal, setPunchModal] = useState<'CHECK_IN' | 'CHECK_OUT' | null>(
     null,
   );
+  const [gracePeriodMinutes, setGracePeriodMinutes] = useState<number | null>(null);
+  const [graceInput, setGraceInput] = useState<string>('');
+  const [savingGrace, setSavingGrace] = useState(false);
+
+  const canManageGrace =
+    user?.category === 'HR' && hasPermission('attendance:manage');
+  const entryModeStorageKey = user?.id ? `attendance_entry_mode:${user.id}` : null;
+  const [entryMode, setEntryMode] = useState<'MANUAL' | 'BIOMETRIC'>(() => {
+    if (!entryModeStorageKey) return 'MANUAL';
+    try {
+      const saved = window.localStorage.getItem(entryModeStorageKey);
+      return saved === 'BIOMETRIC' ? 'BIOMETRIC' : 'MANUAL';
+    } catch {
+      return 'MANUAL';
+    }
+  });
+
+  useEffect(() => {
+    if (!entryModeStorageKey) {
+      setEntryMode('MANUAL');
+      return;
+    }
+    try {
+      const saved = window.localStorage.getItem(entryModeStorageKey);
+      setEntryMode(saved === 'BIOMETRIC' ? 'BIOMETRIC' : 'MANUAL');
+    } catch {
+      setEntryMode('MANUAL');
+    }
+  }, [entryModeStorageKey]);
+
+  const handleEntryModeChange = (mode: 'MANUAL' | 'BIOMETRIC') => {
+    setEntryMode(mode);
+    if (entryModeStorageKey) {
+      try {
+        window.localStorage.setItem(entryModeStorageKey, mode);
+      } catch {
+        // Ignore storage write failures
+      }
+    }
+  };
+
   const [showManualModal, setShowManualModal] = useState(false);
   const [showCsvModal, setShowCsvModal] = useState(false);
 
@@ -180,6 +227,45 @@ export function AttendancePage() {
   }, [loadData]);
 
   const incompleteCount = records.filter((r) => r.checkIn && !r.checkOut).length;
+
+  useEffect(() => {
+    if (!token) return;
+    fetchCompanyGracePeriodSetting()
+      .then((res) => {
+        setGracePeriodMinutes(res.gracePeriodMinutes);
+        setGraceInput(String(res.gracePeriodMinutes));
+      })
+      .catch(() => undefined);
+  }, [token]);
+
+  const handleSaveGracePeriod = async (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setSuccessMsg(null);
+    const trimmed = graceInput.trim();
+    if (!/^\d+$/.test(trimmed)) {
+      setError('Grace period must be a whole number between 0 and 240.');
+      return;
+    }
+    const parsed = Number(trimmed);
+    if (!Number.isInteger(parsed) || parsed < 0 || parsed > 240) {
+      setError('Grace period must be between 0 and 240 minutes.');
+      return;
+    }
+    setSavingGrace(true);
+    try {
+      const updated = await updateCompanyGracePeriodSetting(parsed);
+      setGracePeriodMinutes(updated.gracePeriodMinutes);
+      setGraceInput(String(updated.gracePeriodMinutes));
+      setSuccessMsg(
+        `Company grace period updated to ${updated.gracePeriodMinutes} minute(s) (applies prospectively).`,
+      );
+    } catch (err) {
+      setError(getErrorMsg(err, 'Failed to update grace period'));
+    } finally {
+      setSavingGrace(false);
+    }
+  };
 
   const handleOpenDetails = async (id: string) => {
     setError(null);
@@ -258,6 +344,42 @@ export function AttendancePage() {
         />
       </div>
 
+      {/* Company-Wide Grace Period Setting */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-zinc-200 bg-white px-4 py-3 text-sm">
+        <div>
+          <span className="font-semibold text-zinc-900">
+            Company Grace Period (minutes):
+          </span>{' '}
+          <span className="font-mono text-zinc-700">
+            {gracePeriodMinutes === null ? 'Loading...' : `${gracePeriodMinutes} min`}
+          </span>
+          <span className="ml-2 text-xs text-zinc-500">
+            Applies company-wide to all shifts and employees (prospective only).
+          </span>
+        </div>
+        {canManageGrace && (
+          <form onSubmit={handleSaveGracePeriod} className="flex items-center gap-2">
+            <input
+              type="number"
+              min={0}
+              max={240}
+              step={1}
+              value={graceInput}
+              onChange={(e) => setGraceInput(e.target.value)}
+              className="w-24 rounded-md border border-zinc-300 px-2.5 py-1 text-sm"
+              aria-label="Company Grace Period (minutes)"
+            />
+            <button
+              type="submit"
+              disabled={savingGrace}
+              className="rounded-md bg-zinc-950 px-3 py-1.5 text-xs font-semibold text-yellow-400 hover:bg-zinc-800 disabled:opacity-50"
+            >
+              {savingGrace ? 'Saving...' : 'Save'}
+            </button>
+          </form>
+        )}
+      </div>
+
       {/* Filters & Action Buttons */}
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex flex-wrap items-center gap-2">
@@ -294,10 +416,10 @@ export function AttendancePage() {
             className="rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm focus:border-zinc-900 focus:outline-none"
           >
             <option value="">All Statuses</option>
-            {(['PRESENT', 'ABSENT', 'LATE', 'HALF_DAY', 'ON_LEAVE'] as AttendanceStatus[]).map(
+            {(['PRESENT', 'ABSENT', 'LATE', 'HALF_DAY', 'ON_LEAVE', 'CANCELLED'] as AttendanceStatus[]).map(
               (st) => (
                 <option key={st} value={st}>
-                  {st}
+                  {st === 'CANCELLED' ? 'CANCELLED (Overnight Reassociated)' : st}
                 </option>
               ),
             )}
@@ -396,6 +518,56 @@ export function AttendancePage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {user?.category === 'HR' && (
+            <>
+              <div
+                role="group"
+                aria-label="Attendance Entry Mode"
+                className="inline-flex rounded-md border border-zinc-300 bg-zinc-50 p-0.5"
+              >
+                <button
+                  type="button"
+                  onClick={() => handleEntryModeChange('MANUAL')}
+                  className={`rounded px-2.5 py-1.5 text-xs font-semibold ${
+                    entryMode === 'MANUAL'
+                      ? 'bg-zinc-950 text-yellow-400 shadow-sm'
+                      : 'text-zinc-600 hover:text-zinc-900'
+                  }`}
+                >
+                  HR Manual Entry
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleEntryModeChange('BIOMETRIC')}
+                  className={`rounded px-2.5 py-1.5 text-xs font-semibold ${
+                    entryMode === 'BIOMETRIC'
+                      ? 'bg-zinc-950 text-yellow-400 shadow-sm'
+                      : 'text-zinc-600 hover:text-zinc-900'
+                  }`}
+                >
+                  Biometric Simulation
+                </button>
+              </div>
+              {entryMode === 'MANUAL' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setPunchModal('CHECK_IN')}
+                    className="inline-flex items-center gap-1.5 rounded-md bg-zinc-950 px-3 py-2 text-xs font-semibold text-yellow-400 hover:bg-zinc-800"
+                  >
+                    <Clock className="h-4 w-4" /> Record Check-In
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPunchModal('CHECK_OUT')}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-zinc-300 bg-white px-3 py-2 text-xs font-semibold text-zinc-900 hover:bg-zinc-100"
+                  >
+                    <Clock className="h-4 w-4" /> Record Check-Out
+                  </button>
+                </>
+              )}
+            </>
+          )}
           <button
             type="button"
             onClick={() => setShowCsvModal(true)}
@@ -483,8 +655,10 @@ export function AttendancePage() {
                 <th className="px-4 py-3">Code</th>
                 <th className="px-4 py-3">Employee</th>
                 <th className="px-4 py-3">Department</th>
+                <th className="px-4 py-3">Shift</th>
                 <th className="px-4 py-3">Check In</th>
                 <th className="px-4 py-3">Check Out</th>
+                <th className="px-4 py-3">Late Difference</th>
                 <th className="px-4 py-3">Status</th>
                 <th className="px-4 py-3 text-right">Actions</th>
               </tr>
@@ -492,13 +666,13 @@ export function AttendancePage() {
             <tbody className="divide-y divide-zinc-100">
               {loading ? (
                 <tr>
-                  <td colSpan={7} className="px-4 py-8 text-center text-zinc-500">
+                  <td colSpan={9} className="px-4 py-8 text-center text-zinc-500">
                     Loading attendance...
                   </td>
                 </tr>
               ) : records.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="px-4 py-8 text-center text-zinc-500">
+                  <td colSpan={9} className="px-4 py-8 text-center text-zinc-500">
                     No attendance records for the selected filters.
                   </td>
                 </tr>
@@ -526,13 +700,55 @@ export function AttendancePage() {
                       {rec.employee.department?.name ?? '—'}
                     </td>
                     <td className="px-4 py-3 text-zinc-700">
+                      {rec.shiftCode
+                        ? `${rec.shiftCode}${rec.scheduledStart ? ` (${rec.scheduledStart})` : ''}`
+                        : '—'}
+                    </td>
+                    <td className="px-4 py-3 text-zinc-700">
                       {formatTime(rec.checkIn)}
                     </td>
                     <td className="px-4 py-3 text-zinc-700">
                       {formatTime(rec.checkOut)}
                     </td>
                     <td className="px-4 py-3">
-                      <StatusBadge status={rec.status} />
+                      {rec.lateCheckInMinutes === null ||
+                      rec.lateCheckInMinutes === undefined ? (
+                        <span className="text-zinc-400">—</span>
+                      ) : rec.lateCheckInMinutes > 0 ? (
+                        <span className="font-medium text-amber-700">
+                          {rec.lateCheckInMinutes} min
+                        </span>
+                      ) : (
+                        <span className="text-emerald-700">0 min</span>
+                      )}
+                    </td>
+                    <td className="px-4 py-3">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <StatusBadge status={rec.status} />
+                        {rec.notes?.includes('SHIFT_NOT_ASSIGNED') && (
+                          <span className="rounded bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800">
+                            Shift Not Assigned
+                          </span>
+                        )}
+                        {rec.status !== 'CANCELLED' &&
+                          rec.notes?.includes('PROVISIONAL_CANCELLED') && (
+                            <span className="rounded bg-zinc-200 px-2 py-0.5 text-[11px] font-medium text-zinc-700">
+                              Cancelled (Overnight Reassociated)
+                            </span>
+                          )}
+                        {rec.notes?.includes('AMBIGUOUS_SHIFT') && (
+                          <span className="rounded bg-rose-100 px-2 py-0.5 text-[11px] font-medium text-rose-800">
+                            Ambiguous Shift (HR Review)
+                          </span>
+                        )}
+                        {(rec.notes?.includes('AMBIGUOUS_PUNCH_SEQUENCE') ||
+                          rec.notes?.includes('HAS_DUPLICATE_OR_UNEXPLAINED_PUNCHES') ||
+                          rec.notes?.includes('UNEXPLAINED_INTERMEDIATE_PUNCH')) && (
+                          <span className="rounded bg-purple-100 px-2 py-0.5 text-[11px] font-medium text-purple-800">
+                            Ambiguous Punch Sequence (HR Review)
+                          </span>
+                        )}
+                      </div>
                     </td>
                     <td className="px-4 py-3 text-right">
                       <div className="inline-flex items-center gap-1">
@@ -607,6 +823,7 @@ export function AttendancePage() {
             setPunchModal(null);
             setSuccessMsg(msg);
             loadData();
+            setLedgerRefreshKey((k) => k + 1);
           }}
         />
       )}
@@ -638,7 +855,7 @@ export function AttendancePage() {
 
       <AttendanceLedgerSection refreshKey={ledgerRefreshKey} />
 
-      {user?.category === 'HR' && (
+      {user?.category === 'HR' && entryMode === 'BIOMETRIC' && (
         <SimulatedBiometricSection
           onPunchSubmitted={() => setLedgerRefreshKey((k) => k + 1)}
         />
@@ -676,9 +893,34 @@ export function AttendancePage() {
               </button>
             </div>
             <div className="flex-1 space-y-4 overflow-y-auto p-5 text-sm">
-              <div className="flex items-center justify-between rounded-md border border-zinc-200 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-zinc-200 p-3">
                 <span className="text-zinc-600">Daily Status</span>
-                <StatusBadge status={selectedDetails.status} />
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <StatusBadge status={selectedDetails.status} />
+                  {selectedDetails.notes?.includes('SHIFT_NOT_ASSIGNED') && (
+                    <span className="rounded bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800">
+                      Shift Not Assigned
+                    </span>
+                  )}
+                  {selectedDetails.status !== 'CANCELLED' &&
+                    selectedDetails.notes?.includes('PROVISIONAL_CANCELLED') && (
+                      <span className="rounded bg-zinc-200 px-2 py-0.5 text-[11px] font-medium text-zinc-700">
+                        Cancelled (Overnight Reassociated)
+                      </span>
+                    )}
+                  {selectedDetails.notes?.includes('AMBIGUOUS_SHIFT') && (
+                    <span className="rounded bg-rose-100 px-2 py-0.5 text-[11px] font-medium text-rose-800">
+                      Ambiguous Shift (HR Review)
+                    </span>
+                  )}
+                  {(selectedDetails.notes?.includes('AMBIGUOUS_PUNCH_SEQUENCE') ||
+                    selectedDetails.notes?.includes('HAS_DUPLICATE_OR_UNEXPLAINED_PUNCHES') ||
+                    selectedDetails.notes?.includes('UNEXPLAINED_INTERMEDIATE_PUNCH')) && (
+                    <span className="rounded bg-purple-100 px-2 py-0.5 text-[11px] font-medium text-purple-800">
+                      Ambiguous Punch Sequence (HR Review)
+                    </span>
+                  )}
+                </div>
               </div>
               <div>
                 <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-zinc-500">
@@ -837,6 +1079,12 @@ function PunchModal({
   onSaved: (msg: string) => void;
 }) {
   const [employeeId, setEmployeeId] = useState(employees[0]?.id ?? '');
+  const [punchType, setPunchType] = useState<'CHECK_IN' | 'CHECK_OUT'>(type);
+  const [punchTimestamp, setPunchTimestamp] = useState(() => {
+    const now = new Date();
+    const offsetMs = now.getTimezoneOffset() * 60000;
+    return new Date(now.getTime() - offsetMs).toISOString().slice(0, 16);
+  });
   const [notes, setNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -844,14 +1092,36 @@ function PunchModal({
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setFormError(null);
+    if (!employeeId) {
+      setFormError('Please select an employee.');
+      return;
+    }
+    const parsedTime = new Date(punchTimestamp);
+    if (!punchTimestamp || Number.isNaN(parsedTime.getTime())) {
+      setFormError('Please enter a valid punch date and time.');
+      return;
+    }
     setSubmitting(true);
     try {
-      if (type === 'CHECK_IN') {
-        await recordCheckIn({ employeeId, notes: notes.trim() || undefined });
-        onSaved('Check-in recorded.');
+      const payload = {
+        employeeId,
+        punchTime: parsedTime.toISOString(),
+        notes: notes.trim() || undefined,
+      };
+      if (punchType === 'CHECK_IN') {
+        const res = await recordCheckIn(payload);
+        onSaved(
+          res?.exception === 'SHIFT_NOT_ASSIGNED'
+            ? 'Check-in saved with Shift Not Assigned exception (raw timestamp preserved).'
+            : 'Check-in recorded.',
+        );
       } else {
-        await recordCheckOut({ employeeId, notes: notes.trim() || undefined });
-        onSaved('Check-out recorded.');
+        const res = await recordCheckOut(payload);
+        onSaved(
+          res?.exception === 'SHIFT_NOT_ASSIGNED'
+            ? 'Check-out saved with Shift Not Assigned exception (raw timestamp preserved).'
+            : 'Check-out recorded.',
+        );
       }
     } catch (err) {
       setFormError(getErrorMsg(err, 'Failed to record punch'));
@@ -865,7 +1135,7 @@ function PunchModal({
       <div className="w-full max-w-md rounded-lg bg-white shadow-xl">
         <div className="flex items-center justify-between border-b border-zinc-200 px-5 py-4">
           <h2 className="text-base font-semibold text-zinc-900">
-            {type === 'CHECK_IN' ? 'Record Check-In' : 'Record Check-Out'}
+            {punchType === 'CHECK_IN' ? 'Record Check-In' : 'Record Check-Out'}
           </h2>
           <button type="button" onClick={onClose}>
             <X className="h-5 w-5 text-zinc-500" />
@@ -895,6 +1165,35 @@ function PunchModal({
               ))}
             </select>
           </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-xs font-medium text-zinc-700">
+                Punch Type *
+              </label>
+              <select
+                value={punchType}
+                onChange={(e) =>
+                  setPunchType(e.target.value as 'CHECK_IN' | 'CHECK_OUT')
+                }
+                className="w-full rounded-md border border-zinc-300 px-3 py-2"
+              >
+                <option value="CHECK_IN">Check-In</option>
+                <option value="CHECK_OUT">Check-Out</option>
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-zinc-700">
+                Punch Timestamp *
+              </label>
+              <input
+                type="datetime-local"
+                required
+                value={punchTimestamp}
+                onChange={(e) => setPunchTimestamp(e.target.value)}
+                className="w-full rounded-md border border-zinc-300 px-3 py-2"
+              />
+            </div>
+          </div>
           <div>
             <label className="mb-1 block text-xs font-medium text-zinc-700">
               Notes
@@ -917,7 +1216,7 @@ function PunchModal({
             <button
               type="submit"
               disabled={submitting}
-              className="rounded-md bg-zinc-950 px-4 py-2 font-semibold text-yellow-400"
+              className="rounded-md bg-zinc-950 px-4 py-2 font-semibold text-yellow-400 disabled:opacity-50"
             >
               {submitting ? 'Saving...' : 'Submit'}
             </button>

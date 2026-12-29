@@ -1,5 +1,7 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { AttendanceCalculationService } from './attendance-calculation.service.js';
+import { ShiftResolutionService } from './shift-resolution.service.js';
 import { SundayWorkService } from './sunday-work.service.js';
 
 export interface DailyLedgerRow {
@@ -11,10 +13,12 @@ export interface DailyLedgerRow {
   workDate: string;
   shiftCode: string | null;
   shiftName: string | null;
+  scheduledStart: string | null;
   actualCheckIn: string | null;
   actualCheckOut: string | null;
   scheduledMinutes: number;
   actualWorkingMinutes: number;
+  lateCheckInMinutes: number | null;
   breakMinutes: number;
   status: string;
   calendarContext: 'WORKING_DAY' | 'HOLIDAY' | 'WEEKLY_OFF' | 'APPROVED_SUNDAY_WORK';
@@ -68,6 +72,10 @@ export class AttendanceLedgerService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly sundayWorkService: SundayWorkService,
+    @Optional()
+    private readonly shiftResolutionService?: ShiftResolutionService,
+    @Optional()
+    private readonly attendanceCalculationService?: AttendanceCalculationService,
   ) {}
 
   async getDailyLedger(params: {
@@ -148,6 +156,23 @@ export class AttendanceLedgerService {
           ? Math.max(0, Math.round((r.checkOut.getTime() - r.checkIn.getTime()) / 60000))
           : 0;
 
+      const lateInfo =
+        this.shiftResolutionService && this.attendanceCalculationService
+          ? await this.attendanceCalculationService.computeDisplayLateForRecord(
+              this.shiftResolutionService,
+              r.employeeId,
+              r.checkIn,
+              r.status,
+              r.notes ?? null,
+            )
+          : {
+              shiftCode: null,
+              shiftName: null,
+              scheduledStart: null,
+              scheduledMinutes: null,
+              lateCheckInMinutes: null,
+            };
+
       rows.push({
         employeeId: r.employee.id,
         employeeCode: r.employee.employeeCode,
@@ -155,12 +180,14 @@ export class AttendanceLedgerService {
         departmentName: r.employee.department?.name ?? null,
         designationName: r.employee.designation ?? null,
         workDate: params.date,
-        shiftCode: null,
-        shiftName: null,
+        shiftCode: lateInfo.shiftCode,
+        shiftName: lateInfo.shiftName,
+        scheduledStart: lateInfo.scheduledStart,
         actualCheckIn: r.checkIn ? r.checkIn.toISOString() : null,
         actualCheckOut: r.checkOut ? r.checkOut.toISOString() : null,
-        scheduledMinutes: 540,
+        scheduledMinutes: lateInfo.scheduledMinutes ?? 540,
         actualWorkingMinutes: workingMinutes,
+        lateCheckInMinutes: lateInfo.lateCheckInMinutes,
         breakMinutes: 0,
         status: r.status,
         calendarContext,

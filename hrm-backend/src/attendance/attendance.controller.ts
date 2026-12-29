@@ -5,6 +5,7 @@ import {
   Param,
   Patch,
   Post,
+  Put,
   Query,
   UseGuards,
 } from '@nestjs/common';
@@ -98,6 +99,26 @@ export class AttendanceController {
       departmentId,
       employeeId,
     });
+  }
+
+  @Get('settings/grace-period')
+  @Permissions('attendance:read')
+  @ApiOperation({ summary: 'Get company-wide attendance check-in grace period (minutes)' })
+  getCompanyGracePeriod() {
+    return this.attendanceCalculationService.getCompanyGracePeriodSetting();
+  }
+
+  @Put('settings/grace-period')
+  @Permissions('attendance:manage')
+  @ApiOperation({ summary: 'Update company-wide attendance check-in grace period (HR only)' })
+  updateCompanyGracePeriod(
+    @Body() body: { gracePeriodMinutes: number },
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.attendanceCalculationService.updateCompanyGracePeriod(
+      user,
+      body?.gracePeriodMinutes,
+    );
   }
 
   @Get('grace-period-config')
@@ -296,7 +317,7 @@ export class AttendanceController {
   @ApiQuery({ name: 'date', required: false, type: 'string' })
   @ApiQuery({ name: 'employeeId', required: false, type: 'string' })
   @ApiQuery({ name: 'departmentId', required: false, type: 'string' })
-  @ApiQuery({ name: 'status', required: false, enum: ['PRESENT', 'ABSENT', 'LATE', 'HALF_DAY', 'ON_LEAVE'] })
+  @ApiQuery({ name: 'status', required: false, enum: ['PRESENT', 'ABSENT', 'LATE', 'HALF_DAY', 'ON_LEAVE', 'CANCELLED'] })
   @ApiResponse({ status: 200, description: 'Paginated attendance records' })
   findAll(
     @Query() query: ListAttendanceQueryDto,

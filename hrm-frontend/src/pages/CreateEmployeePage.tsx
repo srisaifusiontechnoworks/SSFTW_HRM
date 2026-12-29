@@ -11,6 +11,8 @@ import { Link, useNavigate } from 'react-router-dom';
 import {
   type Department,
   type Designation,
+  type EducationFieldConfigItem,
+  type EmployeeEducationRecord,
   type EmploymentStatus,
   type EmploymentType,
   type Gender,
@@ -19,6 +21,7 @@ import {
   createEmployee,
   fetchDepartments,
   fetchDesignations,
+  fetchEducationConfig,
 } from '../api/employees';
 import { fetchSystemRoles, type SystemRoleOption } from '../api/users';
 import { useAuth } from '../context/AuthContext';
@@ -42,6 +45,32 @@ export function CreateEmployeePage() {
   const [address, setAddress] = useState('');
   const [emergencyContactName, setEmergencyContactName] = useState('');
   const [emergencyContactPhone, setEmergencyContactPhone] = useState('');
+
+  // Permanent Address (Optional)
+  const [permLine1, setPermLine1] = useState('');
+  const [permLine2, setPermLine2] = useState('');
+  const [permLandmark, setPermLandmark] = useState('');
+  const [permCountry, setPermCountry] = useState('');
+  const [permState, setPermState] = useState('');
+  const [permDistrict, setPermDistrict] = useState('');
+  const [permCity, setPermCity] = useState('');
+  const [permPinCode, setPermPinCode] = useState('');
+
+  // Temporary / Current Address (Optional)
+  const [sameAsPermanentAddress, setSameAsPermanentAddress] = useState(false);
+  const [tempLine1, setTempLine1] = useState('');
+  const [tempLine2, setTempLine2] = useState('');
+  const [tempLandmark, setTempLandmark] = useState('');
+  const [tempCountry, setTempCountry] = useState('');
+  const [tempState, setTempState] = useState('');
+  const [tempDistrict, setTempDistrict] = useState('');
+  const [tempCity, setTempCity] = useState('');
+  const [tempPinCode, setTempPinCode] = useState('');
+
+  // Education (Optional)
+  const [educationEnabled, setEducationEnabled] = useState(false);
+  const [educationFields, setEducationFields] = useState<EducationFieldConfigItem[]>([]);
+  const [educationRecords, setEducationRecords] = useState<EmployeeEducationRecord[]>([]);
 
   // Employment
   const [hireDate, setHireDate] = useState('');
@@ -115,6 +144,18 @@ export function CreateEmployeePage() {
       });
   }, [departmentId]);
 
+  useEffect(() => {
+    if (!departmentId) return;
+    fetchEducationConfig({
+      departmentId,
+      designationId: designationId || undefined,
+    })
+      .then((cfg) => {
+        setEducationFields(cfg.fieldsConfig ?? []);
+      })
+      .catch(() => {});
+  }, [departmentId, designationId]);
+
   const handleBack = () => {
     if (
       isDirty &&
@@ -177,6 +218,25 @@ export function CreateEmployeePage() {
         phone: phone.trim() || undefined,
         email: email.trim() || undefined,
         address: address.trim() || undefined,
+        permanentAddressLine1: permLine1.trim() || undefined,
+        permanentAddressLine2: permLine2.trim() || undefined,
+        permanentLandmark: permLandmark.trim() || undefined,
+        permanentCountry: permCountry.trim() || undefined,
+        permanentState: permState.trim() || undefined,
+        permanentDistrict: permDistrict.trim() || undefined,
+        permanentCity: permCity.trim() || undefined,
+        permanentPinCode: permPinCode.trim() || undefined,
+        sameAsPermanentAddress,
+        temporaryAddressLine1: sameAsPermanentAddress ? permLine1.trim() || undefined : tempLine1.trim() || undefined,
+        temporaryAddressLine2: sameAsPermanentAddress ? permLine2.trim() || undefined : tempLine2.trim() || undefined,
+        temporaryLandmark: sameAsPermanentAddress ? permLandmark.trim() || undefined : tempLandmark.trim() || undefined,
+        temporaryCountry: sameAsPermanentAddress ? permCountry.trim() || undefined : tempCountry.trim() || undefined,
+        temporaryState: sameAsPermanentAddress ? permState.trim() || undefined : tempState.trim() || undefined,
+        temporaryDistrict: sameAsPermanentAddress ? permDistrict.trim() || undefined : tempDistrict.trim() || undefined,
+        temporaryCity: sameAsPermanentAddress ? permCity.trim() || undefined : tempCity.trim() || undefined,
+        temporaryPinCode: sameAsPermanentAddress ? permPinCode.trim() || undefined : tempPinCode.trim() || undefined,
+        educationEnabled,
+        educationRecords: educationEnabled && educationRecords.length > 0 ? educationRecords : undefined,
         emergencyContactName: emergencyContactName.trim() || undefined,
         emergencyContactPhone: emergencyContactPhone.trim() || undefined,
         employmentType,
@@ -598,6 +658,149 @@ export function CreateEmployeePage() {
                   </div>
                 </div>
               ))}
+            </div>
+          )}
+        </section>
+
+        {/* Permanent & Temporary Address (Optional) */}
+        <section className="rounded-lg border border-zinc-200 bg-white p-5 space-y-5">
+          <div>
+            <h3 className="text-sm font-semibold uppercase tracking-wider text-zinc-800">
+              Permanent Address (Optional)
+            </h3>
+            <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <Field label="Address Line 1"><input type="text" value={permLine1} onChange={(e) => setPermLine1(e.target.value)} className="w-full rounded-md border border-zinc-300 px-3 py-2 text-sm" /></Field>
+              <Field label="Address Line 2"><input type="text" value={permLine2} onChange={(e) => setPermLine2(e.target.value)} className="w-full rounded-md border border-zinc-300 px-3 py-2 text-sm" /></Field>
+              <Field label="Landmark"><input type="text" value={permLandmark} onChange={(e) => setPermLandmark(e.target.value)} className="w-full rounded-md border border-zinc-300 px-3 py-2 text-sm" /></Field>
+              <Field label="Country"><input type="text" value={permCountry} onChange={(e) => setPermCountry(e.target.value)} className="w-full rounded-md border border-zinc-300 px-3 py-2 text-sm" /></Field>
+              <Field label="State"><input type="text" value={permState} onChange={(e) => setPermState(e.target.value)} className="w-full rounded-md border border-zinc-300 px-3 py-2 text-sm" /></Field>
+              <Field label="District"><input type="text" value={permDistrict} onChange={(e) => setPermDistrict(e.target.value)} className="w-full rounded-md border border-zinc-300 px-3 py-2 text-sm" /></Field>
+              <Field label="City"><input type="text" value={permCity} onChange={(e) => setPermCity(e.target.value)} className="w-full rounded-md border border-zinc-300 px-3 py-2 text-sm" /></Field>
+              <Field label="PIN Code"><input type="text" value={permPinCode} onChange={(e) => setPermPinCode(e.target.value)} className="w-full rounded-md border border-zinc-300 px-3 py-2 text-sm" /></Field>
+            </div>
+          </div>
+
+          <div className="border-t border-zinc-200 pt-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold uppercase tracking-wider text-zinc-800">
+                Temporary / Current Address (Optional)
+              </h3>
+              <label className="inline-flex items-center gap-2 text-xs font-medium text-zinc-700">
+                <input
+                  type="checkbox"
+                  checked={sameAsPermanentAddress}
+                  onChange={(e) => setSameAsPermanentAddress(e.target.checked)}
+                />
+                Same as Permanent Address
+              </label>
+            </div>
+            <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <Field label="Address Line 1"><input type="text" disabled={sameAsPermanentAddress} value={sameAsPermanentAddress ? permLine1 : tempLine1} onChange={(e) => setTempLine1(e.target.value)} className="w-full rounded-md border border-zinc-300 px-3 py-2 text-sm disabled:bg-zinc-100" /></Field>
+              <Field label="Address Line 2"><input type="text" disabled={sameAsPermanentAddress} value={sameAsPermanentAddress ? permLine2 : tempLine2} onChange={(e) => setTempLine2(e.target.value)} className="w-full rounded-md border border-zinc-300 px-3 py-2 text-sm disabled:bg-zinc-100" /></Field>
+              <Field label="Landmark"><input type="text" disabled={sameAsPermanentAddress} value={sameAsPermanentAddress ? permLandmark : tempLandmark} onChange={(e) => setTempLandmark(e.target.value)} className="w-full rounded-md border border-zinc-300 px-3 py-2 text-sm disabled:bg-zinc-100" /></Field>
+              <Field label="Country"><input type="text" disabled={sameAsPermanentAddress} value={sameAsPermanentAddress ? permCountry : tempCountry} onChange={(e) => setTempCountry(e.target.value)} className="w-full rounded-md border border-zinc-300 px-3 py-2 text-sm disabled:bg-zinc-100" /></Field>
+              <Field label="State"><input type="text" disabled={sameAsPermanentAddress} value={sameAsPermanentAddress ? permState : tempState} onChange={(e) => setTempState(e.target.value)} className="w-full rounded-md border border-zinc-300 px-3 py-2 text-sm disabled:bg-zinc-100" /></Field>
+              <Field label="District"><input type="text" disabled={sameAsPermanentAddress} value={sameAsPermanentAddress ? permDistrict : tempDistrict} onChange={(e) => setTempDistrict(e.target.value)} className="w-full rounded-md border border-zinc-300 px-3 py-2 text-sm disabled:bg-zinc-100" /></Field>
+              <Field label="City"><input type="text" disabled={sameAsPermanentAddress} value={sameAsPermanentAddress ? permCity : tempCity} onChange={(e) => setTempCity(e.target.value)} className="w-full rounded-md border border-zinc-300 px-3 py-2 text-sm disabled:bg-zinc-100" /></Field>
+              <Field label="PIN Code"><input type="text" disabled={sameAsPermanentAddress} value={sameAsPermanentAddress ? permPinCode : tempPinCode} onChange={(e) => setTempPinCode(e.target.value)} className="w-full rounded-md border border-zinc-300 px-3 py-2 text-sm disabled:bg-zinc-100" /></Field>
+            </div>
+          </div>
+        </section>
+
+        {/* Education Information (Optional) */}
+        <section className="rounded-lg border border-zinc-200 bg-white p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-semibold uppercase tracking-wider text-zinc-800">
+                Education Information (Optional)
+              </h3>
+              <p className="text-xs text-zinc-500">
+                Leave OFF if the employee does not have formal education details.
+              </p>
+            </div>
+            <label className="inline-flex items-center gap-2 text-xs font-medium text-zinc-800">
+              <input
+                type="checkbox"
+                checked={educationEnabled}
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  setEducationEnabled(checked);
+                  if (checked && educationRecords.length === 0) {
+                    setEducationRecords([{}]);
+                  }
+                }}
+              />
+              Does the employee have education details?
+            </label>
+          </div>
+          {educationEnabled && (
+            <div className="space-y-3">
+              {educationRecords.map((rec, idx) => (
+                <div key={idx} className="rounded-md border border-zinc-200 bg-zinc-50 p-4 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-zinc-700">
+                      Qualification #{idx + 1}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setEducationRecords(educationRecords.filter((_, i) => i !== idx))}
+                      className="text-xs text-rose-600 hover:underline"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    {(educationFields.length > 0
+                      ? educationFields
+                      : [
+                          { key: 'qualification', label: 'Qualification', required: false, type: 'text' },
+                          { key: 'institution', label: 'Institution', required: false, type: 'text' },
+                          { key: 'boardOrUniversity', label: 'Board / University', required: false, type: 'text' },
+                          { key: 'passingYear', label: 'Passing Year', required: false, type: 'number' },
+                          { key: 'gradeOrPercentage', label: 'Grade / Percentage', required: false, type: 'text' },
+                          { key: 'specialization', label: 'Specialization', required: false, type: 'text' },
+                        ]
+                    ).map((f) => {
+                      const stdKeys = ['qualification', 'institution', 'boardOrUniversity', 'passingYear', 'gradeOrPercentage', 'specialization'];
+                      const isStd = stdKeys.includes(f.key);
+                      const val = isStd
+                        ? String((rec as Record<string, unknown>)[f.key] ?? '')
+                        : String(rec.customFields?.[f.key] ?? '');
+                      return (
+                        <Field key={f.key} label={`${f.label}${f.required ? ' *' : ''}`}>
+                          <input
+                            type={f.type === 'number' ? 'number' : 'text'}
+                            required={f.required}
+                            value={val}
+                            onChange={(e) => {
+                              const nextVal = f.type === 'number' ? (e.target.value ? Number(e.target.value) : null) : e.target.value;
+                              setEducationRecords((prev) =>
+                                prev.map((item, i) => {
+                                  if (i !== idx) return item;
+                                  if (isStd) return { ...item, [f.key]: nextVal };
+                                  return {
+                                    ...item,
+                                    customFields: { ...(item.customFields ?? {}), [f.key]: nextVal },
+                                  };
+                                }),
+                              );
+                            }}
+                            className="w-full rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm"
+                          />
+                        </Field>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+              <button
+                type="button"
+                onClick={() => setEducationRecords((prev) => [...prev, {}])}
+                className="inline-flex items-center gap-1 rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Add Qualification
+              </button>
             </div>
           )}
         </section>

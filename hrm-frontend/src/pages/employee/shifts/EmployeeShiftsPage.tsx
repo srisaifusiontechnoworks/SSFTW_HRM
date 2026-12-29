@@ -56,7 +56,10 @@ export function EmployeeShiftsPage() {
                 {todayShift.shift.name} ({todayShift.shift.code})
               </span>
               <span className="rounded bg-emerald-100 px-2 py-0.5 text-xs font-medium text-emerald-800">
-                Active Today
+                Ongoing
+              </span>
+              <span className="rounded bg-zinc-100 px-2 py-0.5 text-xs font-medium text-zinc-700">
+                {todayShift.shift.isOvernight ? 'Night Shift' : 'Day Shift'}
               </span>
             </div>
             <div>
@@ -95,6 +98,8 @@ export function EmployeeShiftsPage() {
             <thead className="bg-zinc-50 text-left text-xs font-medium text-zinc-500">
               <tr>
                 <th className="px-4 py-2.5">Shift</th>
+                <th className="px-4 py-2.5">Type</th>
+                <th className="px-4 py-2.5">Status</th>
                 <th className="px-4 py-2.5">Effective Date(s)</th>
                 <th className="px-4 py-2.5">Start – End</th>
                 <th className="px-4 py-2.5">Assigned By</th>
@@ -105,6 +110,14 @@ export function EmployeeShiftsPage() {
                 <tr key={a.id}>
                   <td className="px-4 py-2.5 font-medium text-zinc-900">
                     {a.shift.name}
+                  </td>
+                  <td className="px-4 py-2.5 text-xs text-zinc-600">
+                    {a.shift.isOvernight ? 'Night' : 'Day'}
+                  </td>
+                  <td className="px-4 py-2.5">
+                    <span className="rounded bg-blue-100 px-2 py-0.5 text-xs font-medium text-blue-800">
+                      Upcoming
+                    </span>
                   </td>
                   <td className="px-4 py-2.5">
                     {a.effectiveFrom.slice(0, 10)}
@@ -136,6 +149,8 @@ export function EmployeeShiftsPage() {
             <thead className="bg-zinc-50 text-left text-xs font-medium text-zinc-500">
               <tr>
                 <th className="px-4 py-2.5">Shift</th>
+                <th className="px-4 py-2.5">Type</th>
+                <th className="px-4 py-2.5">Status</th>
                 <th className="px-4 py-2.5">Date Worked</th>
                 <th className="px-4 py-2.5">Start – End</th>
                 <th className="px-4 py-2.5">Assigned By</th>
@@ -146,6 +161,14 @@ export function EmployeeShiftsPage() {
                 <tr key={a.id}>
                   <td className="px-4 py-2.5 font-medium text-zinc-900">
                     {a.shift.name}
+                  </td>
+                  <td className="px-4 py-2.5 text-xs text-zinc-600">
+                    {a.shift.isOvernight ? 'Night' : 'Day'}
+                  </td>
+                  <td className="px-4 py-2.5">
+                    <span className="rounded bg-zinc-100 px-2 py-0.5 text-xs font-medium text-zinc-700">
+                      Completed
+                    </span>
                   </td>
                   <td className="px-4 py-2.5">
                     {a.effectiveFrom.slice(0, 10)}

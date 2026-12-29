@@ -1,4 +1,4 @@
-import { NotFoundException } from '@nestjs/common';
+import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ShiftsService } from './shifts.service.js';
 
@@ -106,22 +106,153 @@ describe('ShiftsService.getMyShifts — Overnight Spillover Regression Tests', (
 
   it('3. single-day overnight shift before midnight stays in todayShift', async () => {
     mockPrisma.shiftAssignmentRecord.findMany.mockResolvedValue([singleDayNight]);
-    const res = await service.getMyShifts(empActor, new Date('2026-12-24T22:00:00.000Z'));
+    const res = await service.getMyShifts(empActor, new Date('2026-12-24T22:00:00+05:30'));
     expect(res.todayShift?.id).toBe('a-night-1');
     expect(res.shiftHistory).toHaveLength(0);
   });
 
-  it('4. single-day overnight shift after midnight (before 02:30) remains in todayShift', async () => {
+  it('4. single-day overnight shift after midnight (before 02:30 IST) remains in todayShift', async () => {
     mockPrisma.shiftAssignmentRecord.findMany.mockResolvedValue([singleDayNight]);
-    const res = await service.getMyShifts(empActor, new Date('2026-12-25T01:30:00.000Z'));
+    const res = await service.getMyShifts(empActor, new Date('2026-12-25T01:30:00+05:30'));
     expect(res.todayShift?.id).toBe('a-night-1');
     expect(res.shiftHistory).toHaveLength(0);
   });
 
-  it('5. single-day overnight shift at exact end boundary (02:30) and after moves to shiftHistory', async () => {
+  it('5. single-day overnight shift at exact end boundary (02:30 IST) and after moves to shiftHistory', async () => {
     mockPrisma.shiftAssignmentRecord.findMany.mockResolvedValue([singleDayNight]);
-    const atEnd = await service.getMyShifts(empActor, new Date('2026-12-25T02:30:00.000Z'));
+    const atEnd = await service.getMyShifts(empActor, new Date('2026-12-25T02:30:00+05:30'));
     expect(atEnd.todayShift).toBeNull();
     expect(atEnd.shiftHistory.map((h) => h.id)).toEqual(['a-night-1']);
+  });
+
+  it('6. excludes deactivated shifts, strips CEO/approval notes from ESS response, and blocks EMPLOYEE from listAssignments', async () => {
+    mockPrisma.employee.findUnique.mockResolvedValue({ id: 'emp-1', departmentId: 'dept-1' });
+    const today = new Date().toISOString().slice(0, 10);
+    mockPrisma.shiftAssignmentRecord.findMany.mockResolvedValue([
+      {
+        id: 'a-ceo-approved',
+        employeeId: 'emp-1',
+        effectiveFrom: new Date(`${today}T00:00:00.000Z`),
+        effectiveTo: null,
+        isActive: true,
+        assignedByRole: 'PPC',
+        notes: 'Approved by CEO: secret internal note',
+        assignedBy: {
+          username: 'CEO-001',
+          category: 'CEO',
+          employee: { firstName: 'Boss', lastName: 'CEO' },
+        },
+        shift: {
+          id: 's1',
+          code: 'GEN',
+          name: 'General',
+          startTime: '09:00',
+          endTime: '18:00',
+          isOvernight: false,
+          isDefault: false,
+          isActive: true,
+        },
+      },
+      {
+        id: 'a-deactivated',
+        employeeId: 'emp-1',
+        effectiveFrom: new Date(`${today}T00:00:00.000Z`),
+        effectiveTo: null,
+        isActive: true,
+        assignedByRole: 'PPC',
+        assignedBy: { username: 'ppc_user', category: 'PPC', employee: null },
+        shift: {
+          id: 's-off',
+          code: 'OLD',
+          name: 'Old Shift',
+          startTime: '08:00',
+          endTime: '17:00',
+          isOvernight: false,
+          isDefault: false,
+          isActive: false,
+        },
+      },
+    ]);
+
+    const res = await service.getMyShifts(empActor);
+    expect(res.todayShift?.id).toBe('a-ceo-approved');
+    expect(res.todayShift?.assignedByName).toBe('PPC');
+    expect((res.todayShift as Record<string, unknown>)?.notes).toBeUndefined();
+    expect((res.todayShift as Record<string, unknown>)?.assignedBy).toBeUndefined();
+    expect((res.todayShift as Record<string, unknown>)?.employeeId).toBeUndefined();
+    expect(res.assignments.map((a) => a.id)).toEqual(['a-ceo-approved']);
+
+    await expect(service.listAssignments({}, empActor)).rejects.toThrow(
+      ForbiddenException,
+    );
+  });
+
+  it('normalizes PostgreSQL IST-midnight DATE values (18:30:00.000Z) to IST YYYY-MM-DD for todayShift and upcomingShifts', async () => {
+    const dec29IstNow = new Date('2026-12-29T10:00:00+05:30');
+    mockPrisma.shiftAssignmentRecord.findMany.mockResolvedValue([
+      {
+        id: 'a-pg-today',
+        effectiveFrom: new Date('2026-12-28T18:30:00.000Z'), // 2026-12-29 IST
+        effectiveTo: new Date('2026-12-28T18:30:00.000Z'),   // 2026-12-29 IST
+        isActive: true,
+        assignedByRole: 'PPC',
+        assignedBy: { username: 'ppc', category: 'PPC', employee: null },
+        shift: {
+          id: 'sh-1',
+          code: 'SSW009',
+          name: 'ppc9',
+          startTime: '09:00',
+          endTime: '18:00',
+          isOvernight: false,
+          isDefault: false,
+          isActive: true,
+        },
+      },
+      {
+        id: 'a-pg-upcoming',
+        effectiveFrom: new Date('2026-12-29T18:30:00.000Z'), // 2026-12-30 IST
+        effectiveTo: new Date('2026-12-29T18:30:00.000Z'),   // 2026-12-30 IST
+        isActive: true,
+        assignedByRole: 'PPC',
+        assignedBy: { username: 'ppc', category: 'PPC', employee: null },
+        shift: {
+          id: 'sh-2',
+          code: 'SSW010',
+          name: 'ppc10',
+          startTime: '09:00',
+          endTime: '18:00',
+          isOvernight: false,
+          isDefault: false,
+          isActive: true,
+        },
+      },
+      {
+        id: 'a-pg-past',
+        effectiveFrom: new Date('2026-12-27T18:30:00.000Z'), // 2026-12-28 IST
+        effectiveTo: new Date('2026-12-27T18:30:00.000Z'),   // 2026-12-28 IST
+        isActive: true,
+        assignedByRole: 'PPC',
+        assignedBy: { username: 'ppc', category: 'PPC', employee: null },
+        shift: {
+          id: 'sh-3',
+          code: 'SSW007',
+          name: 'ppc7',
+          startTime: '09:00',
+          endTime: '18:00',
+          isOvernight: false,
+          isDefault: false,
+          isActive: true,
+        },
+      },
+    ]);
+
+    const res = await service.getMyShifts(empActor, dec29IstNow);
+    expect(res.todayShift?.id).toBe('a-pg-today');
+    expect(res.todayShift?.effectiveFrom).toBe('2026-12-29');
+    expect(res.todayShift?.effectiveTo).toBe('2026-12-29');
+    expect(res.upcomingShifts.map((u) => u.id)).toEqual(['a-pg-upcoming']);
+    expect(res.upcomingShifts[0].effectiveFrom).toBe('2026-12-30');
+    expect(res.shiftHistory.map((h) => h.id)).toEqual(['a-pg-past']);
+    expect(res.shiftHistory[0].effectiveFrom).toBe('2026-12-28');
   });
 });

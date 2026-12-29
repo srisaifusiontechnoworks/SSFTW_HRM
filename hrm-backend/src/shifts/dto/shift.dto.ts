@@ -89,6 +89,10 @@ export class UpdateShiftDto {
 
   @IsOptional()
   @IsBoolean()
+  confirmDeactivation?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
   isDefault?: boolean;
 
   @IsOptional()

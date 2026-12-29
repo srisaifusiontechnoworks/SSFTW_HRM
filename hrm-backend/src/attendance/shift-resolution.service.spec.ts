@@ -112,7 +112,7 @@ describe('ShiftResolutionService', () => {
   });
 
   it('4. associates overnight post-midnight punch with the shift starting work date', async () => {
-    const punch = new Date('2026-12-25T02:15:00.000Z');
+    const punch = new Date('2026-12-25T02:15:00+05:30');
     mockPrisma.shiftAssignmentRecord.findMany.mockResolvedValueOnce([
       {
         id: 'assign-2',

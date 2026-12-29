@@ -176,14 +176,19 @@ export class SimulatedBiometricService {
       }
     }
 
+    const gracePeriodMinutes =
+      (await this.attendanceCalculationService.getCompanyGracePeriodMinutes?.()) ??
+      0;
     const punchInterpretation =
       this.punchInterpretationService.interpretPunchesForShift(
         shiftResolution,
         punchesForWorkDate,
+        gracePeriodMinutes,
       );
     const attendanceCalculation = this.attendanceCalculationService.calculate(
       shiftResolution,
       punchInterpretation,
+      gracePeriodMinutes,
     );
     const calendarLeaveEvaluation =
       await this.calendarAndLeaveEvaluationService.evaluate(

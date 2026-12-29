@@ -1,14 +1,11 @@
+import { computeIstInterval } from '../common/ist-time.js';
+
 export interface ShiftIntervalInput {
   effectiveFrom: Date;
   effectiveTo: Date | null;
   startTime: string;
   endTime: string;
   isOvernight: boolean;
-}
-
-function toMinutes(hhmm: string): number {
-  const [h, m] = hhmm.split(':').map(Number);
-  return (h || 0) * 60 + (m || 0);
 }
 
 function normalizeUtcDay(d: Date): Date {
@@ -22,7 +19,8 @@ function addDays(d: Date, days: number): Date {
 }
 
 /**
- * Checks whether two shift assignments overlap in actual UTC date-time intervals.
+ * Checks whether two shift assignments overlap in actual UTC date-time intervals
+ * computed from IST business dates and clock times.
  * Touching boundaries (e.g. 09:00-18:00 and 18:00-02:30) do NOT overlap.
  */
 export function hasShiftTimeOverlap(
@@ -47,31 +45,25 @@ export function hasShiftTimeOverlap(
     bEndMax ? bEndMax.getTime() : windowStart.getTime() + 31 * 86400000,
   );
 
-  const aStartMin = toMinutes(a.startTime);
-  let aEndMin = toMinutes(a.endTime);
-  if (a.isOvernight || aEndMin <= aStartMin) aEndMin += 1440;
-
-  const bStartMin = toMinutes(b.startTime);
-  let bEndMin = toMinutes(b.endTime);
-  if (b.isOvernight || bEndMin <= bStartMin) bEndMin += 1440;
-
   const buildIntervals = (
     from: Date,
     to: Date | null,
-    startMin: number,
-    endMin: number,
+    startTime: string,
+    endTime: string,
   ) => {
     const intervals: Array<[number, number]> = [];
     for (let ms = windowStart.getTime(); ms <= maxEndMs; ms += 86400000) {
       if (ms < from.getTime()) continue;
       if (to && ms > to.getTime()) continue;
-      intervals.push([ms + startMin * 60000, ms + endMin * 60000]);
+      const dateIso = new Date(ms).toISOString().slice(0, 10);
+      const { startAt, endAt } = computeIstInterval(dateIso, startTime, endTime);
+      intervals.push([startAt.getTime(), endAt.getTime()]);
     }
     return intervals;
   };
 
-  const aIntervals = buildIntervals(aFrom, aTo, aStartMin, aEndMin);
-  const bIntervals = buildIntervals(bFrom, bTo, bStartMin, bEndMin);
+  const aIntervals = buildIntervals(aFrom, aTo, a.startTime, a.endTime);
+  const bIntervals = buildIntervals(bFrom, bTo, b.startTime, b.endTime);
 
   for (const [as, ae] of aIntervals) {
     for (const [bs, be] of bIntervals) {

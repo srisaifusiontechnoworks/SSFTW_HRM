@@ -41,6 +41,7 @@ enum AttendanceStatus {
   LATE
   HALF_DAY
   ON_LEAVE
+  CANCELLED
 }
 
 enum LeaveStatus {
@@ -189,6 +190,32 @@ enum DocumentCategory {
   EMPLOYMENT
 }
 
+enum DocumentReviewStatus {
+  PENDING
+  VERIFIED
+  REJECTED
+}
+
+enum AddressType {
+  PERMANENT
+  TEMPORARY
+}
+
+enum DocumentSubType {
+  PHOTOGRAPH
+  PAN_CARD
+  AADHAAR_CARD
+  ADDRESS_PROOF_EB
+  ADDRESS_PROOF_RENTAL
+  ADDRESS_PROOF_GAS
+  ADDRESS_PROOF_TELEPHONE
+  ADDRESS_PROOF_OTHER
+  EDUCATION_CERTIFICATE
+  OFFER_LETTER
+  APPOINTMENT_LETTER
+  OTHER
+}
+
 // ---------------------------------------------------------------------------
 // Identity & Access Control (RBAC)
 // ---------------------------------------------------------------------------
@@ -246,6 +273,7 @@ model User {
   updatedSettings             SystemSetting[]                @relation("SystemSettingUpdater")
   verifiedIdentities          EmployeeIdentity[]             @relation("IdentityVerifier")
   uploadedDocuments           EmployeeDocument[]             @relation("DocumentUploader")
+  reviewedDocuments           EmployeeDocument[]             @relation("DocumentReviewer")
   hrReviewedAttendanceRequests  AttendanceRequest[]          @relation("AttendanceRequestHrReviewer")
   ceoReviewedAttendanceRequests AttendanceRequest[]          @relation("AttendanceRequestCeoReviewer")
   proposedSundayWorks           SundayWorkProposal[]         @relation("SundayProposalProposer")
@@ -371,6 +399,7 @@ model Department {
 
   employees        Employee[]
   designations     Designation[]
+  educationConfigs EducationConfig[]
   managerScopes      UserDepartmentScope[]
   approvalAuthorities DepartmentApprovalAuthority[]
   weeklyOffRules     WeeklyOffRule[]
@@ -388,6 +417,7 @@ model Designation {
 
   department Department @relation(fields: [departmentId], references: [id], onDelete: Restrict)
   employees  Employee[]
+  educationConfigs EducationConfig[]
 
   @@unique([departmentId, name])
   @@index([departmentId])
@@ -427,6 +457,24 @@ model Employee {
   maritalStatus         MaritalStatus?
   bloodGroup            String?
   address               String?
+  permanentAddressLine1 String?
+  permanentAddressLine2 String?
+  permanentLandmark     String?
+  permanentCountry      String?
+  permanentState        String?
+  permanentDistrict     String?
+  permanentCity         String?
+  permanentPinCode      String?
+  sameAsPermanentAddress Boolean         @default(false)
+  temporaryAddressLine1 String?
+  temporaryAddressLine2 String?
+  temporaryLandmark     String?
+  temporaryCountry      String?
+  temporaryState        String?
+  temporaryDistrict     String?
+  temporaryCity         String?
+  temporaryPinCode      String?
+  educationEnabled      Boolean          @default(false)
   emergencyContactName  String?
   emergencyContactPhone String?
   designation           String
@@ -465,6 +513,8 @@ model Employee {
   guardians                   EmployeeGuardian[]
   identity                    EmployeeIdentity?
   documents                   EmployeeDocument[]
+  educationRecords            EmployeeEducation[]
+  documentAcknowledgements    EmployeeDocumentAcknowledgement[]
   attendanceRequests          AttendanceRequest[]
 
   @@index([departmentId])
@@ -511,21 +561,90 @@ model EmployeeIdentity {
 }
 
 model EmployeeDocument {
-  id           String           @id @default(cuid())
-  employeeId   String
-  category     DocumentCategory
-  title        String
-  storageKey   String           @unique
-  mimeType     String
-  fileSize     Int
-  checksum     String?
-  uploadedById String?
-  createdAt    DateTime         @default(now())
+  id                String               @id @default(cuid())
+  employeeId        String
+  category          DocumentCategory
+  subType           DocumentSubType?
+  addressType       AddressType?
+  title             String
+  storageKey        String               @unique
+  mimeType          String
+  fileSize          Int
+  checksum          String?
+  uploadedById      String?
+  documentGroupId   String?
+  version           Int                  @default(1)
+  isCurrent         Boolean              @default(true)
+  previousVersionId String?
+  reviewStatus      DocumentReviewStatus @default(PENDING)
+  reviewedById      String?
+  reviewedAt        DateTime?
+  reviewReason      String?
+  createdAt         DateTime             @default(now())
 
-  employee   Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
-  uploadedBy User?    @relation("DocumentUploader", fields: [uploadedById], references: [id], onDelete: SetNull)
+  employee         Employee                        @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  uploadedBy       User?                           @relation("DocumentUploader", fields: [uploadedById], references: [id], onDelete: SetNull)
+  reviewedBy       User?                           @relation("DocumentReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+  acknowledgements EmployeeDocumentAcknowledgement[]
 
   @@index([employeeId, category])
+  @@index([employeeId, isCurrent, category])
+  @@index([documentGroupId, version])
+}
+
+model EducationConfig {
+  id            String   @id @default(cuid())
+  departmentId  String?
+  designationId String?
+  isEnabled     Boolean  @default(true)
+  fieldsConfig  Json
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  department  Department?  @relation(fields: [departmentId], references: [id], onDelete: Cascade)
+  designation Designation? @relation(fields: [designationId], references: [id], onDelete: Cascade)
+
+  @@unique([departmentId, designationId])
+  @@index([departmentId])
+  @@index([designationId])
+}
+
+model EmployeeEducation {
+  id                String   @id @default(cuid())
+  employeeId        String
+  qualification     String?
+  institution       String?
+  boardOrUniversity String?
+  passingYear       Int?
+  gradeOrPercentage String?
+  specialization    String?
+  customFields      Json?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  employee Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@index([employeeId])
+}
+
+model EmployeeDocumentAcknowledgement {
+  id                   String   @id @default(cuid())
+  documentId           String
+  employeeId           String
+  acknowledgedByUserId String
+  typedSignature       String
+  consentAccepted      Boolean  @default(true)
+  documentChecksum     String
+  documentVersion      Int      @default(1)
+  ipAddress            String?
+  userAgent            String?
+  acknowledgedAt       DateTime @default(now())
+
+  document EmployeeDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  employee Employee         @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@unique([documentId, employeeId])
+  @@index([employeeId])
 }
 
 model Attendance {

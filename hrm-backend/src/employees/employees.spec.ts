@@ -40,6 +40,16 @@ describe('EmployeesService (Phase 6.1 Provisioning)', () => {
       update: ReturnType<typeof vi.fn>;
       delete: ReturnType<typeof vi.fn>;
     };
+    educationConfig: {
+      findFirst: ReturnType<typeof vi.fn>;
+      create: ReturnType<typeof vi.fn>;
+      update: ReturnType<typeof vi.fn>;
+    };
+    employeeEducation: {
+      findMany: ReturnType<typeof vi.fn>;
+      createMany: ReturnType<typeof vi.fn>;
+      deleteMany: ReturnType<typeof vi.fn>;
+    };
     $queryRaw: ReturnType<typeof vi.fn>;
     $transaction: ReturnType<typeof vi.fn>;
   };
@@ -885,5 +895,79 @@ describe('EmployeesService (Phase 6.1 Provisioning)', () => {
         employeeActor,
       ),
     ).rejects.toThrow('Employees are not authorized to modify guardian records');
+  });
+
+  it('supports optional permanent/temporary addresses, sameAsPermanentAddress, and education toggle retention', async () => {
+    (prismaMock as any).educationConfig = {
+      findFirst: vi.fn().mockResolvedValue(null),
+      create: vi.fn().mockResolvedValue({ id: 'cfg-1', departmentId: 'dept-prod', designationId: 'desig-op', isEnabled: true, fieldsConfig: [{ key: 'qualification', label: 'Qualification', required: false }] }),
+      update: vi.fn(),
+    };
+    (prismaMock as any).employeeEducation = {
+      findMany: vi.fn().mockResolvedValue([{ id: 'ed-1', qualification: 'B.Tech' }]),
+      createMany: vi.fn().mockResolvedValue({ count: 1 }),
+      deleteMany: vi.fn().mockResolvedValue({ count: 1 }),
+    };
+
+    // 1. Creation succeeds without optional addresses/education
+    await expect(
+      employeesService.create({
+        firstName: 'Asha',
+        lastName: 'Rao',
+        departmentId: 'dept-prod',
+        designationId: 'desig-op',
+        hireDate: '2026-12-28',
+        baseSalary: 30000,
+      }),
+    ).resolves.toBeTruthy();
+
+    // 2. sameAsPermanentAddress mirrors permanent address onto temporary address
+    await employeesService.create({
+      firstName: 'Ravi',
+      lastName: 'Kumar',
+      departmentId: 'dept-prod',
+      designationId: 'desig-op',
+      hireDate: '2026-12-28',
+      baseSalary: 30000,
+      permanentAddressLine1: '12 Main Rd',
+      permanentCity: 'Chennai',
+      permanentPinCode: '600001',
+      sameAsPermanentAddress: true,
+    });
+    expect(prismaMock.employee.create).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          permanentAddressLine1: '12 Main Rd',
+          temporaryAddressLine1: '12 Main Rd',
+          temporaryCity: 'Chennai',
+          temporaryPinCode: '600001',
+          sameAsPermanentAddress: true,
+        }),
+      }),
+    );
+
+    // 3. Education config by department/designation (HR allowed)
+    const cfg = await employeesService.upsertEducationConfig(
+      { id: 'hr-1', category: UserCategory.HR } as any,
+      {
+        departmentId: 'dept-prod',
+        designationId: 'desig-op',
+        isEnabled: true,
+        fieldsConfig: [{ key: 'qualification', label: 'Qualification', required: false }],
+      },
+    );
+    expect(cfg.id).toBe('cfg-1');
+
+    // 4. Switching educationEnabled OFF retains existing EmployeeEducation rows
+    prismaMock.employee.findUnique.mockResolvedValueOnce({ id: 'emp-1', userId: 'u-1' });
+    prismaMock.$transaction.mockImplementationOnce(async (cb: (tx: unknown) => Promise<unknown>) => cb(prismaMock));
+    const edRes = await employeesService.upsertEmployeeEducation(
+      'emp-1',
+      { educationEnabled: false },
+      { id: 'hr-1', category: UserCategory.HR } as any,
+    );
+    expect(edRes.educationEnabled).toBe(false);
+    expect((prismaMock as any).employeeEducation.deleteMany).not.toHaveBeenCalled();
+    expect(edRes.educationRecords).toHaveLength(1);
   });
 });

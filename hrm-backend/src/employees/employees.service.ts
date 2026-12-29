@@ -30,6 +30,30 @@ export interface ListEmployeesQueryDto {
   employmentStatus?: string;
 }
 
+export interface EducationRecordInputDto {
+  qualification?: string | null;
+  institution?: string | null;
+  boardOrUniversity?: string | null;
+  passingYear?: number | null;
+  gradeOrPercentage?: string | null;
+  specialization?: string | null;
+  customFields?: Record<string, unknown> | null;
+}
+
+export interface EducationFieldConfigItem {
+  key: string;
+  label: string;
+  required: boolean;
+  type?: string;
+}
+
+export interface UpsertEducationConfigDto {
+  departmentId?: string | null;
+  designationId?: string | null;
+  isEnabled?: boolean;
+  fieldsConfig: EducationFieldConfigItem[];
+}
+
 export interface UpdateEmployeeDto {
   firstName?: string;
   lastName?: string;
@@ -37,8 +61,36 @@ export interface UpdateEmployeeDto {
   designationId?: string;
   hireDate?: string;
   baseSalary?: number;
+  dateOfBirth?: string | null;
+  gender?: Gender | null;
+  maritalStatus?: MaritalStatus | null;
+  bloodGroup?: string | null;
   phone?: string | null;
   email?: string | null;
+  address?: string | null;
+  permanentAddressLine1?: string | null;
+  permanentAddressLine2?: string | null;
+  permanentLandmark?: string | null;
+  permanentCountry?: string | null;
+  permanentState?: string | null;
+  permanentDistrict?: string | null;
+  permanentCity?: string | null;
+  permanentPinCode?: string | null;
+  sameAsPermanentAddress?: boolean;
+  temporaryAddressLine1?: string | null;
+  temporaryAddressLine2?: string | null;
+  temporaryLandmark?: string | null;
+  temporaryCountry?: string | null;
+  temporaryState?: string | null;
+  temporaryDistrict?: string | null;
+  temporaryCity?: string | null;
+  temporaryPinCode?: string | null;
+  emergencyContactName?: string | null;
+  emergencyContactPhone?: string | null;
+  employmentType?: EmploymentType;
+  employmentStatus?: EmploymentStatus;
+  educationEnabled?: boolean;
+  educationRecords?: EducationRecordInputDto[];
 }
 
 export interface UpdateEmployeeStatusDto {
@@ -72,7 +124,7 @@ const DEFAULT_PAGE = 1;
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 100;
 
-const EMPLOYEE_PUBLIC_SELECT = {
+const EMPLOYEE_BASE_SELECT = {
   id: true,
   employeeCode: true,
   firstName: true,
@@ -130,6 +182,110 @@ const EMPLOYEE_PUBLIC_SELECT = {
   },
 } as const;
 
+function isMissingSchemaElementError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const e = err as {
+    code?: string;
+    meta?: { driverAdapterError?: { cause?: { originalCode?: string } } };
+  };
+  const orig = e.meta?.driverAdapterError?.cause?.originalCode;
+  return (
+    e.code === 'P2022' ||
+    e.code === 'P2021' ||
+    orig === '42703' ||
+    orig === '42P01'
+  );
+}
+
+const EMPLOYEE_PUBLIC_SELECT = {
+  id: true,
+  employeeCode: true,
+  firstName: true,
+  lastName: true,
+  dateOfBirth: true,
+  gender: true,
+  maritalStatus: true,
+  bloodGroup: true,
+  phone: true,
+  address: true,
+  permanentAddressLine1: true,
+  permanentAddressLine2: true,
+  permanentLandmark: true,
+  permanentCountry: true,
+  permanentState: true,
+  permanentDistrict: true,
+  permanentCity: true,
+  permanentPinCode: true,
+  sameAsPermanentAddress: true,
+  temporaryAddressLine1: true,
+  temporaryAddressLine2: true,
+  temporaryLandmark: true,
+  temporaryCountry: true,
+  temporaryState: true,
+  temporaryDistrict: true,
+  temporaryCity: true,
+  temporaryPinCode: true,
+  educationEnabled: true,
+  emergencyContactName: true,
+  emergencyContactPhone: true,
+  designation: true,
+  designationId: true,
+  departmentId: true,
+  employmentType: true,
+  employmentStatus: true,
+  hireDate: true,
+  baseSalary: true,
+  createdAt: true,
+  updatedAt: true,
+  department: {
+    select: {
+      id: true,
+      code: true,
+      name: true,
+    },
+  },
+  designationRef: {
+    select: {
+      id: true,
+      name: true,
+    },
+  },
+  guardians: {
+    orderBy: { priority: 'asc' },
+    select: {
+      id: true,
+      priority: true,
+      fullName: true,
+      relationship: true,
+      phone: true,
+      address: true,
+    },
+  },
+  educationRecords: {
+    orderBy: { createdAt: 'asc' },
+    select: {
+      id: true,
+      qualification: true,
+      institution: true,
+      boardOrUniversity: true,
+      passingYear: true,
+      gradeOrPercentage: true,
+      specialization: true,
+      customFields: true,
+    },
+  },
+  user: {
+    select: {
+      id: true,
+      username: true,
+      email: true,
+      category: true,
+      status: true,
+      mustChangePassword: true,
+    },
+  },
+} as const;
+
 export interface GuardianInputDto {
   priority: number;
   fullName: string;
@@ -152,6 +308,25 @@ export interface CreateEmployeeDto {
   phone?: string;
   email?: string;
   address?: string;
+  permanentAddressLine1?: string;
+  permanentAddressLine2?: string;
+  permanentLandmark?: string;
+  permanentCountry?: string;
+  permanentState?: string;
+  permanentDistrict?: string;
+  permanentCity?: string;
+  permanentPinCode?: string;
+  sameAsPermanentAddress?: boolean;
+  temporaryAddressLine1?: string;
+  temporaryAddressLine2?: string;
+  temporaryLandmark?: string;
+  temporaryCountry?: string;
+  temporaryState?: string;
+  temporaryDistrict?: string;
+  temporaryCity?: string;
+  temporaryPinCode?: string;
+  educationEnabled?: boolean;
+  educationRecords?: EducationRecordInputDto[];
   emergencyContactName?: string;
   emergencyContactPhone?: string;
   employmentType?: EmploymentType;
@@ -379,6 +554,60 @@ export class EmployeesService {
         },
       });
 
+      const trimOpt = (v: unknown): string | null =>
+        typeof v === 'string' ? v.trim() || null : null;
+
+      const permAddr = {
+        permanentAddressLine1: trimOpt(dto.permanentAddressLine1),
+        permanentAddressLine2: trimOpt(dto.permanentAddressLine2),
+        permanentLandmark: trimOpt(dto.permanentLandmark),
+        permanentCountry: trimOpt(dto.permanentCountry),
+        permanentState: trimOpt(dto.permanentState),
+        permanentDistrict: trimOpt(dto.permanentDistrict),
+        permanentCity: trimOpt(dto.permanentCity),
+        permanentPinCode: trimOpt(dto.permanentPinCode),
+      };
+      const sameAsPerm = dto.sameAsPermanentAddress === true;
+      const tempAddr = sameAsPerm
+        ? {
+            temporaryAddressLine1: permAddr.permanentAddressLine1,
+            temporaryAddressLine2: permAddr.permanentAddressLine2,
+            temporaryLandmark: permAddr.permanentLandmark,
+            temporaryCountry: permAddr.permanentCountry,
+            temporaryState: permAddr.permanentState,
+            temporaryDistrict: permAddr.permanentDistrict,
+            temporaryCity: permAddr.permanentCity,
+            temporaryPinCode: permAddr.permanentPinCode,
+          }
+        : {
+            temporaryAddressLine1: trimOpt(dto.temporaryAddressLine1),
+            temporaryAddressLine2: trimOpt(dto.temporaryAddressLine2),
+            temporaryLandmark: trimOpt(dto.temporaryLandmark),
+            temporaryCountry: trimOpt(dto.temporaryCountry),
+            temporaryState: trimOpt(dto.temporaryState),
+            temporaryDistrict: trimOpt(dto.temporaryDistrict),
+            temporaryCity: trimOpt(dto.temporaryCity),
+            temporaryPinCode: trimOpt(dto.temporaryPinCode),
+          };
+      const eduEnabled = dto.educationEnabled === true;
+      const eduRecords =
+        eduEnabled && Array.isArray(dto.educationRecords)
+          ? dto.educationRecords
+              .filter((r) => r && typeof r === 'object')
+              .map((r) => ({
+                qualification: trimOpt(r.qualification),
+                institution: trimOpt(r.institution),
+                boardOrUniversity: trimOpt(r.boardOrUniversity),
+                passingYear:
+                  r.passingYear !== undefined && r.passingYear !== null && Number.isInteger(Number(r.passingYear))
+                    ? Number(r.passingYear)
+                    : null,
+                gradeOrPercentage: trimOpt(r.gradeOrPercentage),
+                specialization: trimOpt(r.specialization),
+                customFields: (r.customFields as Prisma.InputJsonValue) ?? undefined,
+              }))
+          : [];
+
       const employee = await tx.employee.create({
         data: {
           employeeCode,
@@ -396,6 +625,10 @@ export class EmployeesService {
             typeof dto.address === 'string'
               ? dto.address.trim() || null
               : null,
+          ...permAddr,
+          sameAsPermanentAddress: sameAsPerm,
+          ...tempAddr,
+          educationEnabled: eduEnabled,
           emergencyContactName:
             typeof dto.emergencyContactName === 'string'
               ? dto.emergencyContactName.trim() || null
@@ -419,9 +652,17 @@ export class EmployeesService {
                 },
               }
             : {}),
+          ...(eduRecords.length > 0
+            ? {
+                educationRecords: {
+                  create: eduRecords,
+                },
+              }
+            : {}),
         },
         include: {
           guardians: { orderBy: { priority: 'asc' } },
+          educationRecords: { orderBy: { createdAt: 'asc' } },
         },
       });
 
@@ -515,16 +756,32 @@ export class EmployeesService {
 
     const skip = (page - 1) * limit;
 
-    const [data, total] = await this.prisma.$transaction([
-      this.prisma.employee.findMany({
-        where,
-        skip,
-        take: limit,
-        orderBy: { createdAt: 'desc' },
-        select: EMPLOYEE_PUBLIC_SELECT,
-      }),
-      this.prisma.employee.count({ where }),
-    ]);
+    let data: unknown[];
+    let total: number;
+    try {
+      [data, total] = await this.prisma.$transaction([
+        this.prisma.employee.findMany({
+          where,
+          skip,
+          take: limit,
+          orderBy: { createdAt: 'desc' },
+          select: EMPLOYEE_PUBLIC_SELECT,
+        }),
+        this.prisma.employee.count({ where }),
+      ]);
+    } catch (err) {
+      if (!isMissingSchemaElementError(err)) throw err;
+      [data, total] = await this.prisma.$transaction([
+        this.prisma.employee.findMany({
+          where,
+          skip,
+          take: limit,
+          orderBy: { createdAt: 'desc' },
+          select: EMPLOYEE_BASE_SELECT,
+        }),
+        this.prisma.employee.count({ where }),
+      ]);
+    }
 
     return {
       data,
@@ -538,10 +795,19 @@ export class EmployeesService {
   }
 
   async findOne(id: string, actor?: AuthenticatedUser) {
-    const employee = await this.prisma.employee.findUnique({
-      where: { id },
-      select: EMPLOYEE_PUBLIC_SELECT,
-    });
+    let employee;
+    try {
+      employee = await this.prisma.employee.findUnique({
+        where: { id },
+        select: EMPLOYEE_PUBLIC_SELECT,
+      });
+    } catch (err) {
+      if (!isMissingSchemaElementError(err)) throw err;
+      employee = await this.prisma.employee.findUnique({
+        where: { id },
+        select: EMPLOYEE_BASE_SELECT,
+      });
+    }
 
     if (!employee) {
       throw new NotFoundException('Employee not found');
@@ -574,8 +840,36 @@ export class EmployeesService {
       'designationId',
       'hireDate',
       'baseSalary',
+      'dateOfBirth',
+      'gender',
+      'maritalStatus',
+      'bloodGroup',
       'phone',
       'email',
+      'address',
+      'permanentAddressLine1',
+      'permanentAddressLine2',
+      'permanentLandmark',
+      'permanentCountry',
+      'permanentState',
+      'permanentDistrict',
+      'permanentCity',
+      'permanentPinCode',
+      'sameAsPermanentAddress',
+      'temporaryAddressLine1',
+      'temporaryAddressLine2',
+      'temporaryLandmark',
+      'temporaryCountry',
+      'temporaryState',
+      'temporaryDistrict',
+      'temporaryCity',
+      'temporaryPinCode',
+      'emergencyContactName',
+      'emergencyContactPhone',
+      'employmentType',
+      'employmentStatus',
+      'educationEnabled',
+      'educationRecords',
     ];
     const hasAnyField = allowedKeys.some(
       (key) => dto && dto[key] !== undefined,
@@ -591,6 +885,14 @@ export class EmployeesService {
         departmentId: true,
         designationId: true,
         userId: true,
+        permanentAddressLine1: true,
+        permanentAddressLine2: true,
+        permanentLandmark: true,
+        permanentCountry: true,
+        permanentState: true,
+        permanentDistrict: true,
+        permanentCity: true,
+        permanentPinCode: true,
       },
     });
     if (!existing) {
@@ -638,6 +940,90 @@ export class EmployeesService {
     if (dto.phone !== undefined) {
       employeeData.phone =
         typeof dto.phone === 'string' ? dto.phone.trim() || null : null;
+    }
+
+    const trimOpt = (v: unknown): string | null =>
+      typeof v === 'string' ? v.trim() || null : null;
+
+    if (dto.address !== undefined) employeeData.address = trimOpt(dto.address);
+    if (dto.bloodGroup !== undefined) employeeData.bloodGroup = trimOpt(dto.bloodGroup);
+    if (dto.emergencyContactName !== undefined) employeeData.emergencyContactName = trimOpt(dto.emergencyContactName);
+    if (dto.emergencyContactPhone !== undefined) employeeData.emergencyContactPhone = trimOpt(dto.emergencyContactPhone);
+    if (dto.gender !== undefined) employeeData.gender = dto.gender ?? null;
+    if (dto.maritalStatus !== undefined) employeeData.maritalStatus = dto.maritalStatus ?? null;
+    if (dto.employmentType !== undefined && dto.employmentType) employeeData.employmentType = dto.employmentType;
+    if (dto.employmentStatus !== undefined && dto.employmentStatus) employeeData.employmentStatus = dto.employmentStatus;
+    if (dto.dateOfBirth !== undefined) {
+      if (!dto.dateOfBirth) {
+        employeeData.dateOfBirth = null;
+      } else {
+        const dob = new Date(dto.dateOfBirth);
+        if (Number.isNaN(dob.getTime()) || dob >= new Date()) {
+          throw new BadRequestException('Valid past dateOfBirth is required');
+        }
+        employeeData.dateOfBirth = dob;
+      }
+    }
+
+    if (dto.permanentAddressLine1 !== undefined) employeeData.permanentAddressLine1 = trimOpt(dto.permanentAddressLine1);
+    if (dto.permanentAddressLine2 !== undefined) employeeData.permanentAddressLine2 = trimOpt(dto.permanentAddressLine2);
+    if (dto.permanentLandmark !== undefined) employeeData.permanentLandmark = trimOpt(dto.permanentLandmark);
+    if (dto.permanentCountry !== undefined) employeeData.permanentCountry = trimOpt(dto.permanentCountry);
+    if (dto.permanentState !== undefined) employeeData.permanentState = trimOpt(dto.permanentState);
+    if (dto.permanentDistrict !== undefined) employeeData.permanentDistrict = trimOpt(dto.permanentDistrict);
+    if (dto.permanentCity !== undefined) employeeData.permanentCity = trimOpt(dto.permanentCity);
+    if (dto.permanentPinCode !== undefined) employeeData.permanentPinCode = trimOpt(dto.permanentPinCode);
+
+    if (dto.sameAsPermanentAddress !== undefined) {
+      employeeData.sameAsPermanentAddress = Boolean(dto.sameAsPermanentAddress);
+    }
+
+    if (dto.sameAsPermanentAddress === true) {
+      employeeData.temporaryAddressLine1 =
+        dto.permanentAddressLine1 !== undefined
+          ? trimOpt(dto.permanentAddressLine1)
+          : existing.permanentAddressLine1;
+      employeeData.temporaryAddressLine2 =
+        dto.permanentAddressLine2 !== undefined
+          ? trimOpt(dto.permanentAddressLine2)
+          : existing.permanentAddressLine2;
+      employeeData.temporaryLandmark =
+        dto.permanentLandmark !== undefined
+          ? trimOpt(dto.permanentLandmark)
+          : existing.permanentLandmark;
+      employeeData.temporaryCountry =
+        dto.permanentCountry !== undefined
+          ? trimOpt(dto.permanentCountry)
+          : existing.permanentCountry;
+      employeeData.temporaryState =
+        dto.permanentState !== undefined
+          ? trimOpt(dto.permanentState)
+          : existing.permanentState;
+      employeeData.temporaryDistrict =
+        dto.permanentDistrict !== undefined
+          ? trimOpt(dto.permanentDistrict)
+          : existing.permanentDistrict;
+      employeeData.temporaryCity =
+        dto.permanentCity !== undefined
+          ? trimOpt(dto.permanentCity)
+          : existing.permanentCity;
+      employeeData.temporaryPinCode =
+        dto.permanentPinCode !== undefined
+          ? trimOpt(dto.permanentPinCode)
+          : existing.permanentPinCode;
+    } else {
+      if (dto.temporaryAddressLine1 !== undefined) employeeData.temporaryAddressLine1 = trimOpt(dto.temporaryAddressLine1);
+      if (dto.temporaryAddressLine2 !== undefined) employeeData.temporaryAddressLine2 = trimOpt(dto.temporaryAddressLine2);
+      if (dto.temporaryLandmark !== undefined) employeeData.temporaryLandmark = trimOpt(dto.temporaryLandmark);
+      if (dto.temporaryCountry !== undefined) employeeData.temporaryCountry = trimOpt(dto.temporaryCountry);
+      if (dto.temporaryState !== undefined) employeeData.temporaryState = trimOpt(dto.temporaryState);
+      if (dto.temporaryDistrict !== undefined) employeeData.temporaryDistrict = trimOpt(dto.temporaryDistrict);
+      if (dto.temporaryCity !== undefined) employeeData.temporaryCity = trimOpt(dto.temporaryCity);
+      if (dto.temporaryPinCode !== undefined) employeeData.temporaryPinCode = trimOpt(dto.temporaryPinCode);
+    }
+
+    if (dto.educationEnabled !== undefined) {
+      employeeData.educationEnabled = Boolean(dto.educationEnabled);
     }
 
     let emailToUpdate: string | null | undefined;
@@ -725,6 +1111,32 @@ export class EmployeesService {
         });
       }
 
+      if (
+        dto.educationRecords !== undefined &&
+        dto.educationEnabled !== false &&
+        tx.employeeEducation?.deleteMany
+      ) {
+        await tx.employeeEducation.deleteMany({ where: { employeeId: id } });
+        const rows = dto.educationRecords
+          .filter((r) => r && typeof r === 'object')
+          .map((r) => ({
+            employeeId: id,
+            qualification: trimOpt(r.qualification),
+            institution: trimOpt(r.institution),
+            boardOrUniversity: trimOpt(r.boardOrUniversity),
+            passingYear:
+              r.passingYear !== undefined && r.passingYear !== null && Number.isInteger(Number(r.passingYear))
+                ? Number(r.passingYear)
+                : null,
+            gradeOrPercentage: trimOpt(r.gradeOrPercentage),
+            specialization: trimOpt(r.specialization),
+            customFields: (r.customFields as Prisma.InputJsonValue) ?? undefined,
+          }));
+        if (rows.length > 0 && tx.employeeEducation?.createMany) {
+          await tx.employeeEducation.createMany({ data: rows });
+        }
+      }
+
       return tx.employee.update({
         where: { id },
         data: employeeData,
@@ -776,10 +1188,19 @@ export class EmployeesService {
   }
 
   async findMe(userId: string) {
-    const employee = await this.prisma.employee.findUnique({
-      where: { userId },
-      select: EMPLOYEE_PUBLIC_SELECT,
-    });
+    let employee;
+    try {
+      employee = await this.prisma.employee.findUnique({
+        where: { userId },
+        select: EMPLOYEE_PUBLIC_SELECT,
+      });
+    } catch (err) {
+      if (!isMissingSchemaElementError(err)) throw err;
+      employee = await this.prisma.employee.findUnique({
+        where: { userId },
+        select: EMPLOYEE_BASE_SELECT,
+      });
+    }
 
     if (!employee) {
       throw new NotFoundException('Employee profile not found');
@@ -1280,5 +1701,269 @@ export class EmployeesService {
         details: safeMeta,
       };
     });
+  }
+
+  private getDefaultEducationFields(): EducationFieldConfigItem[] {
+    return [
+      { key: 'qualification', label: 'Qualification', required: false, type: 'text' },
+      { key: 'institution', label: 'Institution', required: false, type: 'text' },
+      { key: 'boardOrUniversity', label: 'Board / University', required: false, type: 'text' },
+      { key: 'passingYear', label: 'Passing Year', required: false, type: 'number' },
+      { key: 'gradeOrPercentage', label: 'Grade / Percentage', required: false, type: 'text' },
+      { key: 'specialization', label: 'Specialization', required: false, type: 'text' },
+    ];
+  }
+
+  async getEducationConfig(departmentId?: string, designationId?: string) {
+    const deptId = departmentId?.trim() || null;
+    const desigId = designationId?.trim() || null;
+
+    if (this.prisma.educationConfig?.findFirst) {
+      try {
+        if (deptId && desigId) {
+          const exact = await this.prisma.educationConfig.findFirst({
+            where: { departmentId: deptId, designationId: desigId },
+          });
+          if (exact) return exact;
+        }
+        if (deptId) {
+          const deptDefault = await this.prisma.educationConfig.findFirst({
+            where: { departmentId: deptId, designationId: null },
+          });
+          if (deptDefault) return deptDefault;
+        }
+      } catch (err) {
+        if (!isMissingSchemaElementError(err)) throw err;
+      }
+    }
+
+    return {
+      id: null,
+      departmentId: deptId,
+      designationId: desigId,
+      isEnabled: true,
+      fieldsConfig: this.getDefaultEducationFields(),
+    };
+  }
+
+  async upsertEducationConfig(
+    actor: AuthenticatedUser,
+    dto: UpsertEducationConfigDto,
+  ) {
+    if (
+      actor.category !== UserCategory.HR &&
+      actor.category !== UserCategory.CEO &&
+      actor.category !== UserCategory.CIO
+    ) {
+      throw new ForbiddenException(
+        'Only HR, CEO, or CIO can configure department/designation education fields',
+      );
+    }
+
+    if (!Array.isArray(dto?.fieldsConfig) || dto.fieldsConfig.length === 0) {
+      throw new BadRequestException('fieldsConfig must be a non-empty array');
+    }
+
+    const normalizedFields = dto.fieldsConfig.map((f) => {
+      const key = typeof f.key === 'string' ? f.key.trim() : '';
+      const label = typeof f.label === 'string' ? f.label.trim() : '';
+      if (!key || !label) {
+        throw new BadRequestException('Each education field requires key and label');
+      }
+      return {
+        key,
+        label,
+        required: Boolean(f.required),
+        type: typeof f.type === 'string' ? f.type.trim() || 'text' : 'text',
+      };
+    });
+
+    const deptId = dto.departmentId?.trim() || null;
+    const desigId = dto.designationId?.trim() || null;
+    const isEnabled = dto.isEnabled !== undefined ? Boolean(dto.isEnabled) : true;
+
+    const existing = await this.prisma.educationConfig.findFirst({
+      where: { departmentId: deptId, designationId: desigId },
+    });
+
+    const saved = existing
+      ? await this.prisma.educationConfig.update({
+          where: { id: existing.id },
+          data: {
+            isEnabled,
+            fieldsConfig: normalizedFields as unknown as Prisma.InputJsonValue,
+          },
+        })
+      : await this.prisma.educationConfig.create({
+          data: {
+            departmentId: deptId,
+            designationId: desigId,
+            isEnabled,
+            fieldsConfig: normalizedFields as unknown as Prisma.InputJsonValue,
+          },
+        });
+
+    await this.prisma.auditLog.create({
+      data: {
+        userId: actor.id,
+        action: 'EDUCATION_CONFIG_UPDATED',
+        resource: 'education_config',
+        targetId: saved.id,
+        metadata: {
+          departmentId: deptId,
+          designationId: desigId,
+          isEnabled,
+        },
+      },
+    });
+
+    return saved;
+  }
+
+  async getEmployeeEducation(employeeId: string, actor?: AuthenticatedUser) {
+    if (actor?.category === UserCategory.SUPERVISOR) {
+      throw new ForbiddenException(
+        'Supervisors are not authorized to access employee education records',
+      );
+    }
+
+    const employee = await this.prisma.employee.findUnique({
+      where: { id: employeeId },
+      select: {
+        id: true,
+        userId: true,
+        departmentId: true,
+        designationId: true,
+        educationEnabled: true,
+        educationRecords: { orderBy: { createdAt: 'asc' } },
+      },
+    });
+    if (!employee) throw new NotFoundException('Employee not found');
+
+    if (actor?.category === UserCategory.EMPLOYEE && employee.userId !== actor.id) {
+      throw new ForbiddenException('Employees can only view their own education records');
+    }
+
+    const config = await this.getEducationConfig(
+      employee.departmentId ?? undefined,
+      employee.designationId ?? undefined,
+    );
+
+    return {
+      employeeId: employee.id,
+      educationEnabled: employee.educationEnabled,
+      educationRecords: employee.educationRecords,
+      config,
+    };
+  }
+
+  async getMyEducation(userId: string) {
+    const employee = await this.prisma.employee.findUnique({
+      where: { userId },
+      select: { id: true },
+    });
+    if (!employee) throw new NotFoundException('Employee profile not found');
+    return this.getEmployeeEducation(employee.id, {
+      id: userId,
+      category: UserCategory.EMPLOYEE,
+    } as AuthenticatedUser);
+  }
+
+  async upsertEmployeeEducation(
+    employeeId: string,
+    dto: { educationEnabled: boolean; educationRecords?: EducationRecordInputDto[] },
+    actor?: AuthenticatedUser,
+  ) {
+    if (actor?.category === UserCategory.SUPERVISOR) {
+      throw new ForbiddenException(
+        'Supervisors are not authorized to modify employee education records',
+      );
+    }
+
+    const employee = await this.prisma.employee.findUnique({
+      where: { id: employeeId },
+      select: { id: true, userId: true },
+    });
+    if (!employee) throw new NotFoundException('Employee not found');
+
+    if (actor?.category === UserCategory.EMPLOYEE && employee.userId !== actor.id) {
+      throw new ForbiddenException('Employees can only update their own education details');
+    }
+
+    const enabled = Boolean(dto?.educationEnabled);
+    const trimOpt = (v: unknown): string | null =>
+      typeof v === 'string' ? v.trim() || null : null;
+
+    return this.prisma.$transaction(async (tx) => {
+      await tx.employee.update({
+        where: { id: employeeId },
+        data: { educationEnabled: enabled },
+      });
+
+      // When educationEnabled is switched OFF, retain existing education records without deleting them.
+      if (enabled && Array.isArray(dto?.educationRecords)) {
+        await tx.employeeEducation.deleteMany({ where: { employeeId } });
+        const rows = dto.educationRecords
+          .filter((r) => r && typeof r === 'object')
+          .map((r) => ({
+            employeeId,
+            qualification: trimOpt(r.qualification),
+            institution: trimOpt(r.institution),
+            boardOrUniversity: trimOpt(r.boardOrUniversity),
+            passingYear:
+              r.passingYear !== undefined && r.passingYear !== null && Number.isInteger(Number(r.passingYear))
+                ? Number(r.passingYear)
+                : null,
+            gradeOrPercentage: trimOpt(r.gradeOrPercentage),
+            specialization: trimOpt(r.specialization),
+            customFields: (r.customFields as Prisma.InputJsonValue) ?? undefined,
+          }));
+        if (rows.length > 0) {
+          await tx.employeeEducation.createMany({ data: rows });
+        }
+      }
+
+      const updatedRecords = tx.employeeEducation?.findMany
+        ? await tx.employeeEducation.findMany({
+            where: { employeeId },
+            orderBy: { createdAt: 'asc' },
+          })
+        : [];
+
+      await tx.auditLog.create({
+        data: {
+          userId: actor?.id ?? null,
+          action: 'EMPLOYEE_EDUCATION_UPDATED',
+          resource: 'employee',
+          targetId: employeeId,
+          metadata: {
+            employeeId,
+            educationEnabled: enabled,
+            recordCount: updatedRecords.length,
+          },
+        },
+      });
+
+      return {
+        employeeId,
+        educationEnabled: enabled,
+        educationRecords: updatedRecords,
+      };
+    });
+  }
+
+  async upsertMyEducation(
+    userId: string,
+    dto: { educationEnabled: boolean; educationRecords?: EducationRecordInputDto[] },
+  ) {
+    const employee = await this.prisma.employee.findUnique({
+      where: { userId },
+      select: { id: true },
+    });
+    if (!employee) throw new NotFoundException('Employee profile not found');
+    return this.upsertEmployeeEducation(employee.id, dto, {
+      id: userId,
+      category: UserCategory.EMPLOYEE,
+    } as AuthenticatedUser);
   }
 }

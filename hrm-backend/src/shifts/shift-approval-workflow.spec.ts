@@ -196,18 +196,31 @@ describe('ShiftsService — Complete Approval Workflow & Temporary Access', () =
       effectiveTo: null,
       proposalVersions: [],
     });
-    mockTx.shiftChangeRequest.update.mockResolvedValue({ id: 'req-2', status: 'PENDING_MANAGER' });
+    mockTx.shiftChangeRequest.update.mockResolvedValue({ id: 'req-2', status: 'PENDING_PPC' });
 
     const resub = await service.supervisorResubmitRejectedRequest(supActor, 'req-2', {
       modifiedShiftId: 'shift-night',
       reason: 'Corrected per CEO feedback',
     });
-    expect((resub as { status: string }).status).toBe('PENDING_MANAGER');
+    expect((resub as { status: string }).status).toBe('PENDING_PPC');
     expect(mockTx.shiftAuditLog.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({ action: 'SUPERVISOR_EDIT_ACCESS_CONSUMED' }),
       }),
     );
+
+    // PPC explicitly forwards to Department Manager -> PENDING_MANAGER
+    mockPrisma.shiftChangeRequest.findUnique.mockResolvedValue({
+      id: 'req-2',
+      status: 'PENDING_PPC',
+      requestedShiftId: 'shift-night',
+      effectiveFrom: new Date('2026-12-26T00:00:00.000Z'),
+      reason: 'Corrected per CEO feedback',
+      proposalVersions: [{ version: 2, stage: 'SUPERVISOR_SENT_TO_PPC', shiftId: 'shift-night' }],
+    });
+    mockTx.shiftChangeRequest.update.mockResolvedValue({ id: 'req-2', status: 'PENDING_MANAGER' });
+    const forwarded = await service.ppcForwardToManager(ppcActor, 'req-2', 'Reviewed and forwarded');
+    expect((forwarded as { status: string }).status).toBe('PENDING_MANAGER');
 
     // Second attempt after consumption is blocked
     mockPrisma.shiftAuditLog.findMany.mockResolvedValue([
@@ -232,5 +245,230 @@ describe('ShiftsService — Complete Approval Workflow & Temporary Access', () =
         reason: 'Retry',
       }),
     ).rejects.toThrow(ForbiddenException);
+  });
+
+  it('3. blocks ppcForwardToManager when temporary Supervisor edit access is active or another Supervisor request is pending on the same shift', async () => {
+    mockPrisma.shiftChangeRequest.findUnique.mockResolvedValue({
+      id: 'req-3',
+      status: 'PENDING_PPC',
+      requestedShiftId: 'shift-gen',
+      effectiveFrom: new Date('2026-12-26T00:00:00.000Z'),
+      reason: 'Need change',
+      proposalVersions: [],
+    });
+
+    // Active temporary grant on shift-gen -> blocked
+    (mockTx as unknown as Record<string, unknown>).shiftAuditLog = {
+      ...mockTx.shiftAuditLog,
+      findMany: vi.fn().mockResolvedValue([
+        {
+          id: 'g1',
+          entityId: 'req-3',
+          action: 'SUPERVISOR_EDIT_ACCESS_ENABLED',
+          createdAt: new Date(),
+          newValue: { shiftId: 'shift-gen', supervisorUserId: 'u-sup', expiresAt: null },
+        },
+      ]),
+    };
+    await expect(service.ppcForwardToManager(ppcActor, 'req-3')).rejects.toThrow(
+      BadRequestException,
+    );
+
+    // No active grant, but another PENDING_PPC Supervisor request on shift-gen -> blocked
+    (mockTx as unknown as Record<string, unknown>).shiftAuditLog = {
+      ...mockTx.shiftAuditLog,
+      findMany: vi.fn().mockResolvedValue([]),
+    };
+    (mockTx as unknown as Record<string, unknown>).shiftChangeRequest = {
+      ...mockTx.shiftChangeRequest,
+      findFirst: vi.fn().mockResolvedValue({ id: 'req-other' }),
+    };
+    await expect(service.ppcForwardToManager(ppcActor, 'req-3')).rejects.toThrow(
+      BadRequestException,
+    );
+
+    // Unrelated shift cleared -> forwarding succeeds
+    (mockTx as unknown as Record<string, unknown>).shiftChangeRequest = {
+      ...mockTx.shiftChangeRequest,
+      findFirst: vi.fn().mockResolvedValue(null),
+      update: vi.fn().mockResolvedValue({ id: 'req-3', status: 'PENDING_MANAGER' }),
+    };
+    const ok = await service.ppcForwardToManager(ppcActor, 'req-3');
+    expect((ok as { status: string }).status).toBe('PENDING_MANAGER');
+  });
+
+  it('4. Manager rejection requires mandatory reason; saveProposalAdjustment preserves PENDING_MANAGER and propagates to CEO final approval', async () => {
+    mockPrisma.shiftChangeRequest.findUnique.mockResolvedValue({
+      id: 'req-4',
+      workflowKind: 'PPC_TO_MANAGER_HR_EXEC',
+      status: 'PENDING_MANAGER',
+      employeeId: 'emp-1',
+      requestedById: 'u-ppc',
+      requestedShiftId: 'shift-night',
+      effectiveFrom: new Date('2026-12-26T00:00:00.000Z'),
+      effectiveTo: null,
+      reason: 'Need shift adjustment',
+      proposalVersions: [{ version: 1, stage: 'PPC', shiftId: 'shift-night' }],
+    });
+
+    // Manager rejection without reason -> blocked
+    await expect(
+      service.managerReviewChangeRequest(mgrActor, 'req-4', 'REJECTED'),
+    ).rejects.toThrow(BadRequestException);
+
+    // Manager saveProposalAdjustment requires mandatory reason and does NOT advance status
+    await expect(
+      service.saveProposalAdjustment(mgrActor, 'req-4', {
+        modifiedShiftId: 'shift-night',
+        addedEmployeeIds: ['emp-2'],
+        reason: 'ok',
+      }),
+    ).rejects.toThrow(BadRequestException);
+
+    mockTx.shiftChangeRequest.update.mockResolvedValue({
+      id: 'req-4',
+      status: 'PENDING_MANAGER',
+      proposalVersions: [
+        { version: 1, stage: 'PPC', shiftId: 'shift-night' },
+        {
+          version: 2,
+          stage: 'MANAGER_ADJUSTMENT_SAVED',
+          shiftId: 'shift-night',
+          proposedEmployeeIds: ['emp-1', 'emp-2'],
+          addedEmployeeIds: ['emp-2'],
+          removedEmployeeIds: [],
+          transferredEmployees: [],
+          reason: 'Add backup operator for night coverage',
+        },
+      ],
+    });
+    const saved = await service.saveProposalAdjustment(mgrActor, 'req-4', {
+      modifiedShiftId: 'shift-night',
+      proposedEmployeeIds: ['emp-1', 'emp-2'],
+      addedEmployeeIds: ['emp-2'],
+      reason: 'Add backup operator for night coverage',
+    });
+    expect((saved as { status: string }).status).toBe('PENDING_MANAGER');
+
+    // CEO final approval applies req.employeeId AND addedEmployeeIds
+    mockPrisma.shiftChangeRequest.findUnique.mockResolvedValue({
+      id: 'req-4',
+      workflowKind: 'PPC_TO_MANAGER_HR_EXEC',
+      status: 'PENDING_EXECUTIVE',
+      employeeId: 'emp-1',
+      requestedById: 'u-ppc',
+      requestedShiftId: 'shift-night',
+      effectiveFrom: new Date('2026-12-26T00:00:00.000Z'),
+      effectiveTo: null,
+      reason: 'Need shift adjustment',
+      currentAssignment: { assignedByRole: 'PPC' },
+      proposalVersions: (saved as { proposalVersions: unknown[] }).proposalVersions,
+    });
+    mockTx.shiftChangeRequest.update.mockResolvedValue({
+      id: 'req-4',
+      status: 'APPROVED',
+    });
+    const approved = await service.executiveReviewManagerChangeRequest(ceoActor, 'req-4', 'APPROVED');
+    expect((approved as { status: string }).status).toBe('APPROVED');
+    expect(mockTx.shiftAssignmentRecord.create).toHaveBeenCalledTimes(2);
+  });
+
+  it('5. ppcForwardShiftToManager forwards Supervisor-assigned shift to PENDING_MANAGER and blocks when Supervisor request/grant is active', async () => {
+    mockPrisma.shiftDefinition.findUnique.mockResolvedValue({
+      id: 'shift-gen',
+      isActive: true,
+    });
+    (mockTx as unknown as Record<string, unknown>).shiftAuditLog = {
+      ...mockTx.shiftAuditLog,
+      findMany: vi.fn().mockResolvedValue([]),
+    };
+    (mockTx as unknown as Record<string, unknown>).shiftChangeRequest = {
+      ...mockTx.shiftChangeRequest,
+      findFirst: vi.fn().mockResolvedValue(null),
+      create: vi.fn().mockResolvedValue({
+        id: 'req-shift-fwd',
+        requestedShiftId: 'shift-gen',
+        status: 'PENDING_MANAGER',
+      }),
+    };
+    (mockTx as unknown as Record<string, unknown>).shiftAssignmentRecord = {
+      ...mockTx.shiftAssignmentRecord,
+      findMany: vi.fn().mockResolvedValue([
+        {
+          id: 'asg-sup-1',
+          employeeId: 'emp-1',
+          shiftId: 'shift-gen',
+          effectiveFrom: new Date('2026-12-26T00:00:00.000Z'),
+          effectiveTo: null,
+          isActive: true,
+        },
+      ]),
+    };
+
+    const fwd = await service.ppcForwardShiftToManager(ppcActor, 'shift-gen');
+    expect((fwd as { status: string }).status).toBe('PENDING_MANAGER');
+
+    // Blocked if another Supervisor PENDING_PPC request exists on same shift
+    (mockTx as unknown as Record<string, unknown>).shiftChangeRequest = {
+      ...mockTx.shiftChangeRequest,
+      findFirst: vi.fn().mockResolvedValue({ id: 'req-sup-pending' }),
+    };
+    await expect(
+      service.ppcForwardShiftToManager(ppcActor, 'shift-gen'),
+    ).rejects.toThrow(BadRequestException);
+  });
+
+  it('6. triggers AttendanceReprocessingService only on CEO final approval and never on pending/rejected stages', async () => {
+    const mockReprocess = {
+      reprocessConfirmedAssignments: vi.fn().mockResolvedValue({ processedCount: 1 }),
+    };
+    const svcWithReproc = new ShiftsService(mockPrisma as never, mockReprocess as never);
+
+    // Pending / intermediate HR review -> must NOT trigger
+    mockPrisma.shiftChangeRequest.findUnique.mockResolvedValue({
+      id: 'req-6',
+      workflowKind: 'PPC_TO_MANAGER_HR_EXEC',
+      status: 'PENDING_HR',
+      employeeId: 'emp-1',
+      requestedById: 'u-ppc',
+      requestedShiftId: 'shift-night',
+      effectiveFrom: new Date('2026-12-26T00:00:00.000Z'),
+      effectiveTo: null,
+      reason: 'Rebalance',
+      proposalVersions: [],
+    });
+    mockTx.shiftChangeRequest.update.mockResolvedValue({ id: 'req-6', status: 'PENDING_EXECUTIVE' });
+    await svcWithReproc.hrReviewManagerChangeRequest(hrActor, 'req-6', 'APPROVED');
+    expect(mockReprocess.reprocessConfirmedAssignments).not.toHaveBeenCalled();
+
+    // CEO final rejection -> must NOT trigger
+    mockPrisma.shiftChangeRequest.findUnique.mockResolvedValue({
+      id: 'req-6',
+      workflowKind: 'PPC_TO_MANAGER_HR_EXEC',
+      status: 'PENDING_EXECUTIVE',
+      employeeId: 'emp-1',
+      requestedById: 'u-ppc',
+      requestedShiftId: 'shift-night',
+      effectiveFrom: new Date('2026-12-26T00:00:00.000Z'),
+      effectiveTo: null,
+      reason: 'Rebalance',
+      proposalVersions: [],
+    });
+    mockTx.shiftChangeRequest.update.mockResolvedValue({ id: 'req-6', status: 'REJECTED' });
+    await svcWithReproc.executiveReviewManagerChangeRequest(ceoActor, 'req-6', 'REJECTED', 'Not needed');
+    expect(mockReprocess.reprocessConfirmedAssignments).not.toHaveBeenCalled();
+
+    // CEO final approval -> MUST trigger reprocessing
+    mockTx.shiftChangeRequest.update.mockResolvedValue({ id: 'req-6', status: 'APPROVED' });
+    await svcWithReproc.executiveReviewManagerChangeRequest(ceoActor, 'req-6', 'APPROVED');
+    expect(mockReprocess.reprocessConfirmedAssignments).toHaveBeenCalledTimes(1);
+    expect(mockReprocess.reprocessConfirmedAssignments).toHaveBeenCalledWith(
+      expect.objectContaining({
+        trigger: 'CEO_FINAL_APPROVAL:req-6',
+        targets: [
+          expect.objectContaining({ employeeId: 'emp-1' }),
+        ],
+      }),
+    );
   });
 });

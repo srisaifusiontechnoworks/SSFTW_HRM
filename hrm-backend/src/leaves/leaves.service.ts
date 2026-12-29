@@ -327,6 +327,10 @@ export class LeavesService {
   private async resolveEmployeeForUser(userId: string) {
     const employee = await this.prisma.employee.findUnique({
       where: { userId },
+      select: {
+        id: true,
+        departmentId: true,
+      },
     });
     if (!employee) {
       throw new NotFoundException('Employee record not found for current user');

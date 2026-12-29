@@ -2,7 +2,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as fsp from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { DocumentCategory, UserCategory, UserStatus } from '../generated/prisma/client.js';
+import {
+  AddressType,
+  DocumentCategory,
+  DocumentReviewStatus,
+  DocumentSubType,
+  UserCategory,
+  UserStatus,
+} from '../generated/prisma/client.js';
 import { EmployeeDocumentsService } from './employee-documents.service.js';
 
 describe('EmployeeDocumentsService (Phase 2.7)', () => {
@@ -16,6 +23,9 @@ describe('EmployeeDocumentsService (Phase 2.7)', () => {
       create: ReturnType<typeof vi.fn>;
       update: ReturnType<typeof vi.fn>;
       delete: ReturnType<typeof vi.fn>;
+    };
+    employeeDocumentAcknowledgement: {
+      upsert: ReturnType<typeof vi.fn>;
     };
     auditLog: { create: ReturnType<typeof vi.fn> };
     $transaction: ReturnType<typeof vi.fn>;
@@ -249,5 +259,112 @@ describe('EmployeeDocumentsService (Phase 2.7)', () => {
     await expect(
       service.deleteDocument('emp-1', 'doc-other', hrActor),
     ).rejects.toThrow('Document not found for this employee');
+  });
+
+  it('supports employee self-upload (immutable), HR review/replacement versioning, pre-verify correction, and letter acknowledgement', async () => {
+    const pdfBuffer = Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n');
+    const file = {
+      originalname: 'aadhaar.pdf',
+      mimetype: 'application/pdf',
+      size: pdfBuffer.length,
+      buffer: pdfBuffer,
+    };
+    (prismaMock as any).employeeDocumentAcknowledgement = {
+      upsert: vi.fn().mockResolvedValue({
+        id: 'ack-1',
+        typedSignature: 'Asha Rao',
+        consentAccepted: true,
+        documentChecksum: 'abc123',
+        documentVersion: 1,
+        acknowledgedAt: new Date(),
+      }),
+    };
+
+    // 1. Employee self-upload with addressType
+    prismaMock.employee.findUnique.mockResolvedValue({ id: 'emp-1', userId: 'user-1' });
+    prismaMock.employeeDocument.create.mockImplementationOnce(async ({ data }) => ({
+      id: 'doc-v1',
+      ...data,
+      createdAt: new Date(),
+    }));
+    const uploaded = await service.uploadMyDocument(
+      'user-1',
+      file,
+      DocumentCategory.IDENTITY,
+      'Aadhaar Address Proof',
+      DocumentSubType.AADHAAR_CARD,
+      AddressType.PERMANENT,
+    );
+    expect(uploaded.version).toBe(1);
+    expect(uploaded.addressType).toBe(AddressType.PERMANENT);
+
+    // 2. Employee cannot edit, delete, replace, or review submitted documents
+    await expect(
+      service.updateDocumentMetadata('emp-1', 'doc-v1', { title: 'Hacked' }, employeeActor),
+    ).rejects.toThrow('Employees are not authorized');
+    await expect(
+      service.deleteDocument('emp-1', 'doc-v1', employeeActor),
+    ).rejects.toThrow('Employees are not authorized');
+    await expect(
+      service.replaceDocument('emp-1', 'doc-v1', file, { title: 'Replace' }, employeeActor),
+    ).rejects.toThrow('Employees cannot replace');
+    await expect(
+      service.reviewDocument('emp-1', 'doc-v1', { status: 'VERIFIED' }, employeeActor),
+    ).rejects.toThrow('Employees are not authorized');
+
+    // 3. HR rejection requires a reason
+    await expect(
+      service.reviewDocument('emp-1', 'doc-v1', { status: 'REJECTED', reason: '' }, hrActor),
+    ).rejects.toThrow('Rejection reason is required');
+
+    // 4. HR controlled replacement creates v2 and preserves v1 on disk
+    prismaMock.employeeDocument.findUnique.mockResolvedValueOnce({
+      id: 'doc-v1',
+      employeeId: 'emp-1',
+      category: DocumentCategory.IDENTITY,
+      subType: DocumentSubType.AADHAAR_CARD,
+      addressType: AddressType.PERMANENT,
+      title: 'Aadhaar Address Proof',
+      documentGroupId: 'grp-1',
+      version: 1,
+    });
+    prismaMock.employeeDocument.create.mockImplementationOnce(async ({ data }) => ({
+      id: 'doc-v2',
+      ...data,
+      createdAt: new Date(),
+    }));
+    const replaced = await service.replaceDocument(
+      'emp-1',
+      'doc-v1',
+      file,
+      { title: 'Aadhaar Address Proof v2' },
+      hrActor,
+    );
+    expect(replaced.version).toBe(2);
+    expect(replaced.previousVersionId).toBe('doc-v1');
+    expect(await fsp.readdir(tempDir)).toHaveLength(2);
+
+    // 5. Offer/Appointment letter electronic acknowledgement tied to checksum & version
+    prismaMock.employeeDocument.findUnique.mockResolvedValueOnce({
+      id: 'doc-letter',
+      employeeId: 'emp-1',
+      category: DocumentCategory.EMPLOYMENT,
+      subType: DocumentSubType.OFFER_LETTER,
+      isCurrent: true,
+      checksum: 'abc123',
+      version: 1,
+    });
+    prismaMock.$transaction.mockImplementationOnce(async (cb: (tx: unknown) => Promise<unknown>) => cb(prismaMock));
+    const ack = await service.acknowledgeMyDocument('user-1', 'doc-letter', {
+      typedSignature: 'Asha Rao',
+      consentAccepted: true,
+    });
+    expect(ack.documentChecksum).toBe('abc123');
+    expect(ack.documentVersion).toBe(1);
+    expect(prismaMock.auditLog.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ action: 'EMPLOYEE_DOCUMENT_ACKNOWLEDGE' }),
+      }),
+    );
   });
 });

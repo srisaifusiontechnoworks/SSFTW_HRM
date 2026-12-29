@@ -88,4 +88,150 @@ describe('AttendanceLedgerService', () => {
     expect(rows[0].unpaidLeaveDays).toBe(0.5);
     expect(rows[0].totalActualWorkingMinutes).toBe(540);
   });
+
+  it('3. excludes CANCELLED provisional records from absentDays while counting genuine ABSENT records', async () => {
+    mockPrisma.employee.findMany.mockResolvedValue([
+      {
+        id: 'emp-1',
+        employeeCode: 'EMP-1001',
+        firstName: 'Asha',
+        lastName: 'Rao',
+        departmentId: 'dept-prod',
+        department: { name: 'Production' },
+        designation: 'Operator',
+      },
+    ]);
+    mockPrisma.attendance.findMany.mockResolvedValue([
+      {
+        employeeId: 'emp-1',
+        status: 'CANCELLED',
+        checkIn: null,
+        checkOut: null,
+      },
+      {
+        employeeId: 'emp-1',
+        status: 'ABSENT',
+        checkIn: null,
+        checkOut: null,
+      },
+    ]);
+
+    const rows = await service.getMonthlyLedger({ month: '2026-12' });
+    expect(rows).toHaveLength(1);
+    expect(rows[0].absentDays).toBe(1);
+  });
+
+  it('4. populates shiftCode, scheduledStart, and lateCheckInMinutes in Daily Ledger using shared calculation', async () => {
+    const mockShiftResolution = {
+      resolveShiftForTimestamp: vi.fn().mockResolvedValue({
+        kind: 'RESOLVED',
+        shift: {
+          id: 's1',
+          code: 'GEN',
+          name: 'General',
+          shiftType: 'GENERAL',
+          startTime: '09:00',
+          endTime: '18:00',
+          isOvernight: false,
+          paidBreakMinutes: 45,
+          isActive: true,
+        },
+      }),
+    };
+    const mockAttendanceCalc = {
+      computeDisplayLateForRecord: vi
+        .fn()
+        .mockResolvedValueOnce({
+          shiftCode: 'GEN',
+          shiftName: 'General',
+          scheduledStart: '09:00',
+          scheduledMinutes: 495,
+          lateCheckInMinutes: 0,
+        })
+        .mockResolvedValueOnce({
+          shiftCode: 'GEN',
+          shiftName: 'General',
+          scheduledStart: '09:00',
+          scheduledMinutes: 495,
+          lateCheckInMinutes: 16,
+        })
+        .mockResolvedValueOnce({
+          shiftCode: null,
+          shiftName: null,
+          scheduledStart: null,
+          scheduledMinutes: null,
+          lateCheckInMinutes: null,
+        }),
+    };
+
+    const ledgerWithCalc = new AttendanceLedgerService(
+      mockPrisma as never,
+      mockSundayWork as never,
+      mockShiftResolution as never,
+      mockAttendanceCalc as never,
+    );
+
+    mockPrisma.attendance.findMany.mockResolvedValue([
+      {
+        employeeId: 'emp-1',
+        status: 'PRESENT',
+        checkIn: new Date('2026-12-28T09:10:00+05:30'),
+        checkOut: null,
+        notes: null,
+        employee: {
+          id: 'emp-1',
+          employeeCode: 'EMP-1001',
+          firstName: 'Asha',
+          lastName: 'Rao',
+          departmentId: 'dept-prod',
+          department: { name: 'Production' },
+          designation: 'Operator',
+        },
+        punches: [{ id: 'p1' }],
+      },
+      {
+        employeeId: 'emp-2',
+        status: 'LATE',
+        checkIn: new Date('2026-12-28T09:16:00+05:30'),
+        checkOut: null,
+        notes: null,
+        employee: {
+          id: 'emp-2',
+          employeeCode: 'EMP-1002',
+          firstName: 'Ravi',
+          lastName: 'Kumar',
+          departmentId: 'dept-prod',
+          department: { name: 'Production' },
+          designation: 'Operator',
+        },
+        punches: [{ id: 'p2' }],
+      },
+      {
+        employeeId: 'emp-3',
+        status: 'PRESENT',
+        checkIn: new Date('2026-12-28T09:20:00+05:30'),
+        checkOut: null,
+        notes: '[SHIFT_NOT_ASSIGNED]',
+        employee: {
+          id: 'emp-3',
+          employeeCode: 'EMP-1003',
+          firstName: 'Meera',
+          lastName: 'Nair',
+          departmentId: 'dept-prod',
+          department: { name: 'Production' },
+          designation: 'Operator',
+        },
+        punches: [{ id: 'p3' }],
+      },
+    ]);
+
+    const rows = await ledgerWithCalc.getDailyLedger({ date: '2026-12-28' });
+    expect(rows).toHaveLength(3);
+    expect(rows[0].shiftCode).toBe('GEN');
+    expect(rows[0].scheduledStart).toBe('09:00');
+    expect(rows[0].lateCheckInMinutes).toBe(0);
+    expect(rows[1].lateCheckInMinutes).toBe(16);
+    expect(rows[2].shiftCode).toBeNull();
+    expect(rows[2].lateCheckInMinutes).toBeNull();
+  });
 });

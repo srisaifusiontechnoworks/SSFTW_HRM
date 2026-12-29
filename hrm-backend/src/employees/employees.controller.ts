@@ -8,6 +8,7 @@ import {
   Post,
   Put,
   Query,
+  Req,
   Res,
   StreamableFile,
   UploadedFile,
@@ -15,7 +16,7 @@ import {
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
-import type { Response } from 'express';
+import type { Request, Response } from 'express';
 import {
   ApiBearerAuth,
   ApiBody,
@@ -31,7 +32,9 @@ import { Permissions } from '../auth/decorators/permissions.decorator.js';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
 import { PermissionsGuard } from '../auth/guards/permissions.guard.js';
 import {
+  type AcknowledgeDocumentDto,
   EmployeeDocumentsService,
+  type ReviewEmployeeDocumentDto,
   type UpdateEmployeeDocumentDto,
   type UploadedDocumentFile,
 } from './employee-documents.service.js';
@@ -43,12 +46,14 @@ import {
 import {
   type CreateEmployeeDto,
   type CreateGuardianDto,
+  type EducationRecordInputDto,
   EmployeesService,
   type ListEmployeesQueryDto,
   type UpdateEmployeeDto,
   type UpdateEmployeeStatusDto,
   type UpdateGuardianDto,
   type UpdateSelfProfileDto,
+  type UpsertEducationConfigDto,
 } from './employees.service.js';
 
 @ApiTags('Employees')
@@ -88,6 +93,26 @@ export class EmployeesController {
     @CurrentUser() user: AuthenticatedUser,
   ) {
     return this.employeesService.findAll(query, user);
+  }
+
+  @Get('education-config')
+  @Permissions('employee:read')
+  @ApiOperation({ summary: 'Get configurable education fields by department/designation' })
+  getEducationConfig(
+    @Query('departmentId') departmentId?: string,
+    @Query('designationId') designationId?: string,
+  ) {
+    return this.employeesService.getEducationConfig(departmentId, designationId);
+  }
+
+  @Put('education-config')
+  @Permissions('employee:manage')
+  @ApiOperation({ summary: 'Configure education fields for a department/designation (HR/CEO/CIO)' })
+  upsertEducationConfig(
+    @Body() body: UpsertEducationConfigDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.employeesService.upsertEducationConfig(user, body);
   }
 
   @Get('me')
@@ -377,11 +402,91 @@ export class EmployeesController {
     return this.employeeIdentityService.verifyIdentity(employeeId, body, user);
   }
 
+  @Get('me/education')
+  @ApiOperation({ summary: 'Get logged-in employee education toggle and records' })
+  getMyEducation(@CurrentUser() user: AuthenticatedUser) {
+    return this.employeesService.getMyEducation(user.id);
+  }
+
+  @Put('me/education')
+  @ApiOperation({ summary: 'Update logged-in employee education toggle and records' })
+  upsertMyEducation(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() body: { educationEnabled: boolean; educationRecords?: EducationRecordInputDto[] },
+  ) {
+    return this.employeesService.upsertMyEducation(user.id, body);
+  }
+
+  @Get(':employeeId/education')
+  @Permissions('employee:read')
+  @ApiOperation({ summary: 'Get employee education toggle and records' })
+  getEmployeeEducation(
+    @Param('employeeId') employeeId: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.employeesService.getEmployeeEducation(employeeId, user);
+  }
+
+  @Put(':employeeId/education')
+  @Permissions('employee:manage')
+  @ApiOperation({ summary: 'Update employee education toggle and records' })
+  upsertEmployeeEducation(
+    @Param('employeeId') employeeId: string,
+    @Body() body: { educationEnabled: boolean; educationRecords?: EducationRecordInputDto[] },
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.employeesService.upsertEmployeeEducation(employeeId, body, user);
+  }
+
   @Get('me/documents')
   @ApiOperation({ summary: 'List logged-in employee documents' })
   @ApiResponse({ status: 200, description: 'Document list returned' })
   listMyDocuments(@CurrentUser() user: AuthenticatedUser) {
     return this.employeeDocumentsService.listMyDocuments(user.id);
+  }
+
+  @Post('me/documents')
+  @UseInterceptors(FileInterceptor('file'))
+  @ApiOperation({ summary: 'Upload own personal document or photograph (immutable once submitted)' })
+  uploadMyDocument(
+    @UploadedFile() file: UploadedDocumentFile | undefined,
+    @Body('category') category: string | undefined,
+    @Body('title') title: string | undefined,
+    @Body('subType') subType: string | undefined,
+    @Body('addressType') addressType: string | undefined,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.employeeDocumentsService.uploadMyDocument(
+      user.id,
+      file,
+      category,
+      title,
+      subType,
+      addressType,
+    );
+  }
+
+  @Get('me/documents/:documentId/versions')
+  @ApiOperation({ summary: 'Get version history for own document' })
+  getMyDocumentVersions(
+    @Param('documentId') documentId: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.employeeDocumentsService.getMyDocumentVersions(user.id, documentId);
+  }
+
+  @Post('me/documents/:documentId/acknowledge')
+  @ApiOperation({ summary: 'Electronically acknowledge an Offer or Appointment Letter' })
+  acknowledgeMyDocument(
+    @Param('documentId') documentId: string,
+    @Body() body: AcknowledgeDocumentDto,
+    @CurrentUser() user: AuthenticatedUser,
+    @Req() req: Request,
+  ) {
+    return this.employeeDocumentsService.acknowledgeMyDocument(user.id, documentId, body, {
+      ipAddress: req.ip,
+      userAgent: req.headers['user-agent'],
+    });
   }
 
   @Get('me/documents/:documentId/download')
@@ -449,6 +554,8 @@ export class EmployeesController {
     @UploadedFile() file: UploadedDocumentFile | undefined,
     @Body('category') category: string | undefined,
     @Body('title') title: string | undefined,
+    @Body('subType') subType: string | undefined,
+    @Body('addressType') addressType: string | undefined,
     @CurrentUser() user: AuthenticatedUser,
   ) {
     return this.employeeDocumentsService.uploadDocument(
@@ -456,6 +563,63 @@ export class EmployeesController {
       file,
       category,
       title,
+      user,
+      subType,
+      addressType,
+    );
+  }
+
+  @Post(':employeeId/documents/:documentId/replace')
+  @Permissions('employee_document:manage')
+  @UseInterceptors(FileInterceptor('file'))
+  @ApiOperation({ summary: 'HR controlled document replacement (creates new version, preserves history)' })
+  replaceDocument(
+    @Param('employeeId') employeeId: string,
+    @Param('documentId') documentId: string,
+    @UploadedFile() file: UploadedDocumentFile | undefined,
+    @Body('category') category: string | undefined,
+    @Body('subType') subType: string | undefined,
+    @Body('addressType') addressType: string | undefined,
+    @Body('title') title: string | undefined,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.employeeDocumentsService.replaceDocument(
+      employeeId,
+      documentId,
+      file,
+      { category, subType, addressType, title },
+      user,
+    );
+  }
+
+  @Patch(':employeeId/documents/:documentId/review')
+  @Permissions('employee_document:manage')
+  @ApiOperation({ summary: 'HR verify or reject an employee document' })
+  reviewDocument(
+    @Param('employeeId') employeeId: string,
+    @Param('documentId') documentId: string,
+    @Body() body: ReviewEmployeeDocumentDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.employeeDocumentsService.reviewDocument(
+      employeeId,
+      documentId,
+      body,
+      user,
+    );
+  }
+
+  @Get(':employeeId/documents/:documentId/versions')
+  @Permissions('employee_document:read')
+  @ApiOperation({ summary: 'List all versions of an employee document' })
+  getDocumentVersions(
+    @Param('employeeId') employeeId: string,
+    @Param('documentId') documentId: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.employeeDocumentsService.getDocumentVersions(
+      employeeId,
+      documentId,
       user,
     );
   }
