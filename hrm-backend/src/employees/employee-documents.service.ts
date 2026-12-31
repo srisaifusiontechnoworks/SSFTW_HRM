@@ -9,7 +9,7 @@ import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
-<<<<<<< HEAD
+import { Readable } from 'node:stream';
 import {
   AddressType,
   DocumentCategory,
@@ -17,10 +17,6 @@ import {
   DocumentSubType,
   UserCategory,
 } from '../generated/prisma/client.js';
-=======
-import { Readable } from 'node:stream';
-import { DocumentCategory, UserCategory } from '../generated/prisma/client.js';
->>>>>>> 9ef4ef764051911ae00a1f7da035f67bc53f6f55
 import type { AuthenticatedUser } from '../auth/auth.types.js';
 import { BinaryStorageService } from '../common/binary-storage.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -318,9 +314,9 @@ export class EmployeeDocumentsService {
       .update(file.buffer)
       .digest('hex');
     const storageKey = `${crypto.randomUUID()}${detected.ext}`;
-<<<<<<< HEAD
+    let targetPath: string | null = null;
 
-    return { category, subType, addressType, title, detected, checksum, storageKey };
+    return { category, subType, addressType, title, detected, checksum, storageKey, targetPath };
   }
 
   async uploadDocument(
@@ -351,22 +347,15 @@ export class EmployeeDocumentsService {
     const { category, subType, addressType, title, detected, checksum, storageKey } =
       this.validateAndPrepareUpload(file, categoryRaw, titleRaw, subTypeRaw, addressTypeRaw);
 
-    const storageDir = this.getStorageDir();
-    const targetPath = this.resolveSafePath(storageKey);
-    const documentGroupId = crypto.randomUUID();
-
-    await fsp.mkdir(storageDir, { recursive: true });
-    await fsp.writeFile(targetPath, file!.buffer);
-=======
     let targetPath: string | null = null;
+    const documentGroupId = crypto.randomUUID();
 
     if (!this.binaryStorage) {
       const storageDir = this.getStorageDir();
       targetPath = this.resolveSafePath(storageKey);
       await fsp.mkdir(storageDir, { recursive: true });
-      await fsp.writeFile(targetPath, file.buffer);
+      await fsp.writeFile(targetPath, file!.buffer);
     }
->>>>>>> 9ef4ef764051911ae00a1f7da035f67bc53f6f55
 
     try {
       return await this.prisma.$transaction(async (tx) => {
@@ -395,7 +384,7 @@ export class EmployeeDocumentsService {
             ownerModule: 'EMPLOYEE_DOCUMENT',
             ownerRecordId: created.id,
             purpose: category,
-            buffer: file.buffer,
+            buffer: file!.buffer,
             mimeType: detected.mimeType,
             encrypt: true,
           });

@@ -1,8 +1,4 @@
-<<<<<<< HEAD
-import { Injectable, Optional } from '@nestjs/common';
-=======
-import { BadRequestException, Injectable } from '@nestjs/common';
->>>>>>> 9ef4ef764051911ae00a1f7da035f67bc53f6f55
+import { BadRequestException, Injectable, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { AttendanceCalculationService } from './attendance-calculation.service.js';
 import { ShiftResolutionService } from './shift-resolution.service.js';

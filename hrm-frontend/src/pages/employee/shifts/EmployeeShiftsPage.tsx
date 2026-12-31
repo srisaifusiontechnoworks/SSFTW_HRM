@@ -94,23 +94,6 @@ export function EmployeeShiftsPage() {
         </div>
       )}
 
-<<<<<<< HEAD
-      {/* A. Today's Shift */}
-      <div className="rounded-lg border border-zinc-200 bg-white p-5 space-y-2">
-        <h2 className="text-sm font-semibold text-zinc-800">Today&apos;s Shift</h2>
-        {todayShift ? (
-          <div className="space-y-1 text-sm text-zinc-700">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="font-semibold text-zinc-900">
-                {todayShift.shift.name} ({todayShift.shift.code})
-              </span>
-              <span className="rounded bg-emerald-100 px-2 py-0.5 text-xs font-medium text-emerald-800">
-                Ongoing
-              </span>
-              <span className="rounded bg-zinc-100 px-2 py-0.5 text-xs font-medium text-zinc-700">
-                {todayShift.shift.isOvernight ? 'Night Shift' : 'Day Shift'}
-              </span>
-=======
       {/* Five-Tab Navigation (matching HROvertimePage) */}
       <div
         role="tablist"
@@ -161,7 +144,6 @@ export function EmployeeShiftsPage() {
               <div className="mt-0.5 font-semibold text-[#182230]">
                 {activeShift.name}
               </div>
->>>>>>> 9ef4ef764051911ae00a1f7da035f67bc53f6f55
             </div>
             <div>
               <div className="text-xs text-[#64748B]">Scheduled Timing</div>
@@ -285,7 +267,6 @@ export function EmployeeShiftsPage() {
         {upcomingShifts.length === 0 ? (
           <p className="text-xs text-[#64748B]">No upcoming shift changes.</p>
         ) : (
-<<<<<<< HEAD
           <table className="min-w-full divide-y divide-zinc-200 text-sm">
             <thead className="bg-zinc-50 text-left text-xs font-medium text-zinc-500">
               <tr>
@@ -326,24 +307,6 @@ export function EmployeeShiftsPage() {
               ))}
             </tbody>
           </table>
-=======
-          <ul className="divide-y divide-[#E5EAF0] text-sm">
-            {upcomingShifts.map((item) => (
-              <li
-                key={item.id}
-                className="flex items-center justify-between py-2"
-              >
-                <span className="font-medium text-[#182230]">
-                  {item.shift?.name ?? 'Shift'}
-                </span>
-                <span className="font-mono text-xs text-[#64748B]">
-                  {item.effectiveFrom?.slice(0, 10) ?? '—'} ·{' '}
-                  {item.shift?.startTime} – {item.shift?.endTime}
-                </span>
-              </li>
-            ))}
-          </ul>
->>>>>>> 9ef4ef764051911ae00a1f7da035f67bc53f6f55
         )}
       </div>
         </div>
@@ -409,7 +372,6 @@ export function EmployeeShiftsPage() {
         {shiftHistory.length === 0 ? (
           <p className="text-xs text-[#64748B]">No past shift history.</p>
         ) : (
-<<<<<<< HEAD
           <table className="min-w-full divide-y divide-zinc-200 text-sm">
             <thead className="bg-zinc-50 text-left text-xs font-medium text-zinc-500">
               <tr>
@@ -450,24 +412,6 @@ export function EmployeeShiftsPage() {
               ))}
             </tbody>
           </table>
-=======
-          <ul className="divide-y divide-[#E5EAF0] text-sm">
-            {shiftHistory.map((item) => (
-              <li
-                key={item.id}
-                className="flex items-center justify-between py-2"
-              >
-                <span className="font-medium text-[#182230]">
-                  {item.shift?.name ?? 'Shift'}
-                </span>
-                <span className="font-mono text-xs text-[#64748B]">
-                  {item.effectiveFrom?.slice(0, 10) ?? '—'} ·{' '}
-                  {item.shift?.startTime} – {item.shift?.endTime}
-                </span>
-              </li>
-            ))}
-          </ul>
->>>>>>> 9ef4ef764051911ae00a1f7da035f67bc53f6f55
         )}
       </div>
       )}

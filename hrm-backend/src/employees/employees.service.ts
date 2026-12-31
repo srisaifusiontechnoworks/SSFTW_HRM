@@ -67,7 +67,6 @@ export interface UpdateEmployeeDto {
   bloodGroup?: string | null;
   phone?: string | null;
   email?: string | null;
-<<<<<<< HEAD
   address?: string | null;
   permanentAddressLine1?: string | null;
   permanentAddressLine2?: string | null;
@@ -92,9 +91,7 @@ export interface UpdateEmployeeDto {
   employmentStatus?: EmploymentStatus;
   educationEnabled?: boolean;
   educationRecords?: EducationRecordInputDto[];
-=======
   assignedHrId?: string | null;
->>>>>>> 9ef4ef764051911ae00a1f7da035f67bc53f6f55
 }
 
 export interface UpdateEmployeeStatusDto {
@@ -1013,7 +1010,6 @@ export class EmployeesService {
       'bloodGroup',
       'phone',
       'email',
-<<<<<<< HEAD
       'address',
       'permanentAddressLine1',
       'permanentAddressLine2',
@@ -1038,9 +1034,7 @@ export class EmployeesService {
       'employmentStatus',
       'educationEnabled',
       'educationRecords',
-=======
       'assignedHrId',
->>>>>>> 9ef4ef764051911ae00a1f7da035f67bc53f6f55
     ];
     const hasAnyField = allowedKeys.some(
       (key) => dto && dto[key] !== undefined,
@@ -1365,7 +1359,6 @@ export class EmployeesService {
         });
       }
 
-<<<<<<< HEAD
       if (
         dto.educationRecords !== undefined &&
         dto.educationEnabled !== false &&
@@ -1392,10 +1385,7 @@ export class EmployeesService {
         }
       }
 
-      return tx.employee.update({
-=======
       const updated = await tx.employee.update({
->>>>>>> 9ef4ef764051911ae00a1f7da035f67bc53f6f55
         where: { id },
         data: employeeData,
         select: EMPLOYEE_PUBLIC_SELECT,

@@ -74,14 +74,10 @@ function StatusBadge({ status }: { status: AttendanceStatus }) {
     LATE: 'bg-yellow-100 text-yellow-900',
     HALF_DAY: 'bg-amber-100 text-amber-800',
     ON_LEAVE: 'bg-zinc-200 text-zinc-800',
-<<<<<<< HEAD
     CANCELLED: 'bg-zinc-200 text-zinc-700',
   };
   const labelMap: Partial<Record<AttendanceStatus, string>> = {
     CANCELLED: 'Cancelled (Overnight Reassociated)',
-=======
-    CANCELLED: 'bg-zinc-100 text-zinc-500 line-through',
->>>>>>> 9ef4ef764051911ae00a1f7da035f67bc53f6f55
   };
   return (
     <span

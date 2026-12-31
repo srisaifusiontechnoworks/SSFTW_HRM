@@ -953,7 +953,6 @@ describe('EmployeesService (Phase 6.1 Provisioning)', () => {
     ).rejects.toThrow('Employees are not authorized to modify guardian records');
   });
 
-<<<<<<< HEAD
   it('supports optional permanent/temporary addresses, sameAsPermanentAddress, and education toggle retention', async () => {
     (prismaMock as any).educationConfig = {
       findFirst: vi.fn().mockResolvedValue(null),
@@ -1026,7 +1025,8 @@ describe('EmployeesService (Phase 6.1 Provisioning)', () => {
     expect(edRes.educationEnabled).toBe(false);
     expect((prismaMock as any).employeeEducation.deleteMany).not.toHaveBeenCalled();
     expect(edRes.educationRecords).toHaveLength(1);
-=======
+  });
+
   describe('Primary Assigned HR', () => {
     const makeActor = (category: UserCategory) => ({
       id: `actor-${category.toLowerCase()}`,
@@ -1398,6 +1398,5 @@ describe('EmployeesService (Phase 6.1 Provisioning)', () => {
       expect(res.account.username).toBe('SSFTW001');
       expect(res.temporaryPassword).toBe('ssftw@123');
     });
->>>>>>> 9ef4ef764051911ae00a1f7da035f67bc53f6f55
   });
 });

@@ -195,7 +195,6 @@ export interface UpdateEmployeePayload {
   bloodGroup?: string | null;
   phone?: string | null;
   email?: string | null;
-<<<<<<< HEAD
   address?: string | null;
   permanentAddressLine1?: string | null;
   permanentAddressLine2?: string | null;
@@ -220,9 +219,7 @@ export interface UpdateEmployeePayload {
   employmentStatus?: EmploymentStatus;
   educationEnabled?: boolean;
   educationRecords?: EmployeeEducationRecord[];
-=======
   assignedHrId?: string | null;
->>>>>>> 9ef4ef764051911ae00a1f7da035f67bc53f6f55
 }
 
 export async function fetchEmployees(params: {

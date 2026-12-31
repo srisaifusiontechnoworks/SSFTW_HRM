@@ -16,10 +16,7 @@ import {
   fetchEmployees,
   fetchMyProfile,
   updateEmployee,
-<<<<<<< HEAD
   upsertEmployeeEducation,
-=======
->>>>>>> 9ef4ef764051911ae00a1f7da035f67bc53f6f55
 } from '../api/employees';
 import {
   type DocumentCategory,
