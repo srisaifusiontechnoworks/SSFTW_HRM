@@ -32,6 +32,8 @@ import { LeavesService } from './leaves.service.js';
     LeaveBalanceService,
     LeaveEntitlementService,
     LeaveCalculationService,
+    UninformedAbsenceDetectionService,
+    LeaveNotificationOutboxService,
   ],
 })
 export class LeavesModule {}

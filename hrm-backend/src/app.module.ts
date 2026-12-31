@@ -5,6 +5,7 @@ import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
 import { AttendanceModule } from './attendance/attendance.module.js';
 import { AuthModule } from './auth/auth.module.js';
+import { CronModule } from './cron/cron.module.js';
 import { DepartmentsModule } from './departments/departments.module.js';
 import { DesignationsModule } from './designations/designations.module.js';
 import { EmployeesModule } from './employees/employees.module.js';
@@ -24,9 +25,10 @@ import { WorkflowModule } from './workflow/workflow.module.js';
 
 @Module({
   imports: [
-    ScheduleModule.forRoot(),
+    ...(process.env.VERCEL === '1' ? [] : [ScheduleModule.forRoot()]),
     PrismaModule,
     AuthModule,
+    CronModule,
     EmployeesModule,
     ProductionModule,
     DepartmentsModule,
