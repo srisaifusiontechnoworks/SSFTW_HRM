@@ -310,6 +310,22 @@ export class LeavesController {
     return this.regularizationService.regularizeAbsence(dto, user.id);
   }
 
+  @Post('uninformed-absences/:id/resolve')
+  @Permissions('leave:approve')
+  @ApiOperation({ summary: 'Resolve a PENDING uninformed absence (HR/CEO)' })
+  resolvePendingAbsence(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() body: { clDays: number; lopDays: number; remarks: string },
+  ) {
+    if (user.category !== 'HR' && user.category !== 'CEO') {
+      throw new ForbiddenException(
+        'Only HR or CEO can resolve uninformed absences',
+      );
+    }
+    return this.regularizationService.resolvePendingAbsence(id, body, user.id);
+  }
+
   @Get('unauthorized-absences')
   @Permissions('leave:read')
   @ApiOperation({ summary: 'List uninformed absence regularizations (HR/CEO only)' })

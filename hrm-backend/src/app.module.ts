@@ -10,6 +10,11 @@ import { DesignationsModule } from './designations/designations.module.js';
 import { EmployeesModule } from './employees/employees.module.js';
 import { LeavesModule } from './leaves/leaves.module.js';
 import { NotificationsModule } from './notifications/notifications.module.js';
+import { OvertimeModule } from './overtime/overtime.module.js';
+import { AdvanceModule } from './advance/advance.module.js';
+import { BiometricModule } from './biometric/biometric.module.js';
+import { HierarchyModule } from './hierarchy/hierarchy.module.js';
+import { PayrollModule } from './payroll/payroll.module.js';
 import { PrismaModule } from './prisma/prisma.module.js';
 import { ProductionModule } from './production/production.module.js';
 import { RolesModule } from './roles/roles.module.js';
@@ -31,6 +36,11 @@ import { WorkflowModule } from './workflow/workflow.module.js';
     RolesModule,
     LeavesModule,
     NotificationsModule,
+    OvertimeModule,
+    AdvanceModule,
+    BiometricModule,
+    PayrollModule,
+    HierarchyModule,
     WorkflowModule,
     ShiftsModule,
   ],

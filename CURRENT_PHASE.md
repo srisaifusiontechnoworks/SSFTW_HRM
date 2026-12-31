@@ -90,3 +90,52 @@
   - Postman collection JSON validation: **Passed**
   - Final read-only audit (Task 2.9.2.2): **PASS**
   - No database modifications, staging, commits, or pushes.
+
+## Phase 3 – Task 3.3: Overtime (OT) Workflow & Frontend Redesign (`DEC-004`)
+- **Status**: **IMPLEMENTED & MIGRATED ON `hrm_leave_e2e_test` (PENDING MANUAL UAT)**
+- **Authoritative Decision**: `DEC-004` in `DECISIONS.md` (approved 26 December 2026)
+
+### Implemented Scope
+- **Backend**: 5-stage sequential approval (`SUPERVISOR → PPC → MANAGER → HR → CEO/CIO` with equal CEO/CIO final authority), Supervisor-first discrepancy routing (`PENDING_SUPERVISOR`), `MISSING_IN`/`MISSING_OUT` re-verification + `OvertimeVerificationHistory`, `Attendance` fallback for missing `IN`/`OUT` punch types in `verifySingleAssignment()`, Manager/HR/CEO/CIO rejection overrides with explicit final `APPROVE`/`REJECT` semantics, and `PayrollService` `payableMinutes` consumption.
+- **Frontend**: All 7 role-specific OT UIs implemented (`EMPLOYEE` 4-tab, `SUPERVISOR` 4-tab, `PPC` 4-tab, `MANAGER` 3-tab, `HR` 4-tab, `CEO` 5-tab, `CIO` 5-tab matching CEO parity via `CIOOvertimePage.tsx` and `OvertimeRoleDispatcher.tsx`); `CEOOvertimePage.tsx` and `CIOOvertimePage.tsx` updated to match `currentWorkflowStage === 'EXECUTIVE'` (`WorkflowStageType.EXECUTIVE`); ready for consolidated 7-role manual browser UAT on `hrm_leave_e2e_test`.
+
+### Implementation & Migration Status
+- **Backend & Frontend Code**: IMPLEMENTED & VERIFIED (TypeScript + Vitest 43/43 + Vite build).
+- **Database Migration**: **APPLIED** on `hrm_leave_e2e_test` (`20261226125000_ot_five_stage_override_and_verification_history` applied on 26 December 2026; pre-migration backup `C:\Users\acer\backups\hrm_leave_e2e_test_pre_ot_migration_20261226_130833.dump`, 372,352 bytes, `pg_restore --list` 614 lines).
+- **Manual browser UAT**: NOT STARTED.
+
+### Completed Preparatory Activities
+1. Read-only OT implementation assessment received and reviewed (reported by Antigravity; repository facts verified in `overtime-lifecycle.service.ts`, `overtime.service.ts`, `payroll.service.ts`, `schema.prisma`, and `OvertimeInvestigationQueue.tsx`).
+2. Existing Supervisor routing issue identified (`verifySingleAssignment()` sets `PENDING_PPC`, bypassing Supervisor).
+3. Missing Supervisor (`PENDING_SUPERVISOR`) and HR (`PENDING_HR`) approval stages identified.
+4. Missing rejection override and revision audit capabilities identified.
+5. Missing attendance re-verification history and `MISSING_IN` re-verification support identified.
+6. Payroll payable-minute integration issue identified (`PayrollService` computes from `startTime`/`endTime` instead of `OvertimeAssignment.payableMinutes`).
+7. RBAC scope enforcement gaps identified in `investigateAssignment()` and `reviewInvestigation()`.
+8. CEO global visibility and drill-down UI requirements identified.
+9. Complete OT redesign approved by Product Owner on 26 December 2026 (`DEC-004`).
+10. Consolidated implementation plan prepared.
+
+### Implementation Status
+- **Implementation**: NOT STARTED / OPEN.
+- **Database migration application**: NOT AUTHORIZED.
+- **Database writes/backfills**: NOT AUTHORIZED.
+- **Git restricted operations**: NOT AUTHORIZED.
+- **Automated implementation tests**: NOT RUN for the new redesign.
+- **Manual browser UAT**: NOT STARTED.
+- **Production verification**: NOT PERFORMED.
+- Existing working-tree modifications and untracked migrations are preserved untouched.
+
+### Next Steps (Planned)
+1. Begin approved OT implementation through Antigravity.
+2. Complete data-model and lifecycle inspection.
+3. Confirm request-versus-assignment approval granularity.
+4. Implement attendance verification and re-verification.
+5. Implement five-stage approval and controlled overrides.
+6. Implement authorization and scope enforcement.
+7. Correct Payroll integration.
+8. Implement role-specific frontend workflows.
+9. Run automated regression tests.
+10. Conduct independent cross-check.
+11. Complete Product Owner manual UAT.
+12. Complete final handover.

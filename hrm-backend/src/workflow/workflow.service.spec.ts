@@ -662,5 +662,124 @@ describe('WorkflowResolverService & WorkflowService (M6.2.4.2)', () => {
         }),
       );
     });
+
+    it('allows PPC requester to approve OVERTIME PPC pool step and blocks non-PPC', async () => {
+      prisma.workflowInstance.findUnique.mockResolvedValue({
+        id: 'wf-ot-ppc',
+        moduleType: 'OVERTIME',
+        entityId: 'cmxx2m4se000vwkvuogw8fo55',
+        requesterUserId: 'u-ppc',
+        status: 'PENDING',
+        currentStepOrder: 1,
+        steps: [
+          {
+            id: 'step-ppc',
+            stepOrder: 1,
+            stageType: 'PPC',
+            status: 'PENDING',
+            assignedUserId: null,
+          },
+          {
+            id: 'step-mgr',
+            stepOrder: 2,
+            stageType: 'DEPARTMENT_MANAGER',
+            status: 'WAITING',
+            assignedUserId: 'u-mgr',
+          },
+        ],
+      });
+      prisma.workflowStep.updateMany.mockResolvedValue({ count: 1 });
+      (prisma.workflowStep as any).update = vi.fn().mockResolvedValue({});
+      prisma.workflowInstance.update.mockResolvedValue({
+        id: 'wf-ot-ppc',
+        status: 'PENDING',
+        currentStepOrder: 2,
+      });
+
+      await expect(
+        service.actOnCurrentStep({
+          workflowInstanceId: 'wf-ot-ppc',
+          actor: mkUser('u-emp', 'EMPLOYEE'),
+          decision: 'APPROVED',
+        }),
+      ).rejects.toThrow('You are not authorized to act on the current workflow stage');
+
+      await expect(
+        service.actOnCurrentStep({
+          workflowInstanceId: 'wf-ot-ppc',
+          actor: mkUser('u-sup', 'SUPERVISOR'),
+          decision: 'APPROVED',
+        }),
+      ).rejects.toThrow('You are not authorized to act on the current workflow stage');
+
+      await expect(
+        service.actOnCurrentStep({
+          workflowInstanceId: 'wf-ot-ppc',
+          actor: mkUser('u-mgr', 'MANAGER'),
+          decision: 'APPROVED',
+        }),
+      ).rejects.toThrow('You are not authorized to act on the current workflow stage');
+
+      const res = await service.actOnCurrentStep({
+        workflowInstanceId: 'wf-ot-ppc',
+        actor: mkUser('u-ppc', 'PPC'),
+        decision: 'APPROVED',
+        comments: 'Approved by PPC',
+      });
+      expect(res.currentStepOrder).toBe(2);
+    });
+
+    it('routes ADVANCE to HR -> EXECUTIVE for non-HR and EXECUTIVE directly for HR/ADVANCE_POLICY', async () => {
+      vi.spyOn(resolver, 'resolveChain').mockResolvedValue({
+        requesterUserId: 'u-emp',
+        requesterEmployeeId: 'emp-1',
+        departmentId: 'dept-1',
+        departmentName: 'Production',
+        steps: [
+          { stepOrder: 1, stageType: 'SUPERVISOR', status: 'PENDING', assignedUserId: 'u-sup', assignedRoleCategory: null, skipReason: null, snapshot: {} },
+          { stepOrder: 2, stageType: 'PPC', status: 'SKIPPED', assignedUserId: null, assignedRoleCategory: null, skipReason: 'No PPC', snapshot: {} },
+          { stepOrder: 3, stageType: 'DEPARTMENT_MANAGER', status: 'PENDING', assignedUserId: 'u-mgr', assignedRoleCategory: null, skipReason: null, snapshot: {} },
+          { stepOrder: 4, stageType: 'HR', status: 'PENDING', assignedUserId: null, assignedRoleCategory: 'HR', skipReason: null, snapshot: {} },
+          { stepOrder: 5, stageType: 'EXECUTIVE', status: 'PENDING', assignedUserId: null, assignedRoleCategory: 'CEO', skipReason: null, snapshot: {} },
+        ],
+      });
+      prisma.workflowInstance.findFirst.mockResolvedValue(null);
+      prisma.workflowInstance.create.mockResolvedValue({
+        id: 'wf-adv-1',
+        moduleType: 'ADVANCE',
+        entityId: 'adv-1',
+        requesterUserId: 'u-emp',
+        currentStepOrder: 4,
+      });
+
+      await service.startWorkflow({
+        moduleType: 'ADVANCE',
+        entityId: 'adv-1',
+        requester: mkUser('u-emp', 'EMPLOYEE'),
+      });
+      expect(prisma.workflowInstance.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ currentStepOrder: 4 }),
+        }),
+      );
+
+      prisma.workflowInstance.create.mockResolvedValue({
+        id: 'wf-pol-1',
+        moduleType: 'ADVANCE_POLICY',
+        entityId: 'pol-1',
+        requesterUserId: 'u-hr',
+        currentStepOrder: 5,
+      });
+      await service.startWorkflow({
+        moduleType: 'ADVANCE_POLICY',
+        entityId: 'pol-1',
+        requester: mkUser('u-hr', 'HR'),
+      });
+      expect(prisma.workflowInstance.create).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ currentStepOrder: 5 }),
+        }),
+      );
+    });
   });
 });

@@ -24,7 +24,11 @@ describe('AttendanceReportsService', () => {
   const hrActor = {
     id: 'hr-1',
     username: 'hr',
+    email: 'hr@ssftw.local',
+    status: 'ACTIVE' as const,
+    mustChangePassword: false,
     category: UserCategory.HR,
+    roles: ['HR'],
     permissions: ['attendance:read'],
     departmentScopeIds: [],
   };
@@ -32,7 +36,11 @@ describe('AttendanceReportsService', () => {
   const supActor = {
     id: 'sup-1',
     username: 'sup',
+    email: 'sup@ssftw.local',
+    status: 'ACTIVE' as const,
+    mustChangePassword: false,
     category: UserCategory.SUPERVISOR,
+    roles: ['SUPERVISOR'],
     permissions: ['attendance:read'],
     departmentScopeIds: ['dept-1'],
   };

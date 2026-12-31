@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import {
+  Banknote,
   CalendarCheck,
   CalendarOff,
   Clock,
@@ -21,6 +22,7 @@ const MANAGER_NAV = [
   { label: 'Leave Management', path: '/leave', icon: CalendarOff },
   { label: 'Shift Management', path: '/manager/shifts', icon: Clock },
   { label: 'Overtime', path: '/manager/overtime', icon: Timer },
+  { label: 'My Advance', path: '/manager/advance', icon: Banknote },
   { label: 'Account Settings', path: '/manager/settings', icon: Settings },
 ] as const;
 

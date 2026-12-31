@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import {
+  fetchBiometricInputLogs,
+  type BiometricInputLogItem,
+} from '../api/biometric';
 import { AttendanceReportsPanel } from '../components/AttendanceReportsPanel';
 import { SundayWorkProposalsPanel } from '../components/SundayWorkProposalsPanel';
 import { AttendanceRequestsPanel } from '../components/AttendanceRequestsPanel';
@@ -70,10 +74,14 @@ function StatusBadge({ status }: { status: AttendanceStatus }) {
     LATE: 'bg-yellow-100 text-yellow-900',
     HALF_DAY: 'bg-amber-100 text-amber-800',
     ON_LEAVE: 'bg-zinc-200 text-zinc-800',
+<<<<<<< HEAD
     CANCELLED: 'bg-zinc-200 text-zinc-700',
   };
   const labelMap: Partial<Record<AttendanceStatus, string>> = {
     CANCELLED: 'Cancelled (Overnight Reassociated)',
+=======
+    CANCELLED: 'bg-zinc-100 text-zinc-500 line-through',
+>>>>>>> 9ef4ef764051911ae00a1f7da035f67bc53f6f55
   };
   return (
     <span
@@ -828,6 +836,10 @@ export function AttendancePage() {
         />
       )}
 
+      {(user?.category === 'HR' ||
+        user?.category === 'CEO' ||
+        user?.category === 'CIO') && <BiometricInputLogsSection />}
+
       {showManualModal && (
         <ManualAttendanceModal
           employees={employees}
@@ -1567,6 +1579,188 @@ function CsvImportModal({
             </button>
           </div>
         </form>
+      </div>
+    </div>
+  );
+}
+
+function BiometricInputLogsSection() {
+  const [items, setItems] = useState<BiometricInputLogItem[]>([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  const [date, setDate] = useState('');
+  const [deviceUserPin, setDeviceUserPin] = useState('');
+  const [mappingStatus, setMappingStatus] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const loadLogs = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await fetchBiometricInputLogs({
+        page,
+        limit: 20,
+        date: date || undefined,
+        deviceUserPin: deviceUserPin.trim() || undefined,
+        mappingStatus: mappingStatus || undefined,
+      });
+      setItems(res.items ?? []);
+      setTotal(res.total ?? 0);
+    } catch (err) {
+      setError(getErrorMsg(err, 'Failed to load biometric input logs'));
+    } finally {
+      setLoading(false);
+    }
+  }, [page, date, deviceUserPin, mappingStatus]);
+
+  useEffect(() => {
+    void loadLogs();
+  }, [loadLogs]);
+
+  return (
+    <div className="mt-6 rounded-xl border border-zinc-200 bg-white p-4 shadow-sm space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 className="text-base font-semibold text-zinc-900">
+            Biometric Input Logs (Raw Device Events)
+          </h2>
+          <p className="text-xs text-zinc-500">
+            Raw punches from the biometric machine, including unmapped and
+            uninterpreted (attState 255) events.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => void loadLogs()}
+          disabled={loading}
+          className="rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50"
+        >
+          {loading ? 'Refreshing...' : 'Refresh'}
+        </button>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <input
+          type="date"
+          aria-label="Filter by date"
+          value={date}
+          onChange={(e) => {
+            setPage(1);
+            setDate(e.target.value);
+          }}
+          className="rounded-md border border-zinc-300 px-2.5 py-1.5 text-xs"
+        />
+        <input
+          type="text"
+          aria-label="Filter by Device PIN"
+          placeholder="Device PIN"
+          value={deviceUserPin}
+          onChange={(e) => {
+            setPage(1);
+            setDeviceUserPin(e.target.value);
+          }}
+          className="rounded-md border border-zinc-300 px-2.5 py-1.5 text-xs"
+        />
+        <select
+          aria-label="Filter by Mapping Status"
+          value={mappingStatus}
+          onChange={(e) => {
+            setPage(1);
+            setMappingStatus(e.target.value);
+          }}
+          className="rounded-md border border-zinc-300 px-2.5 py-1.5 text-xs"
+        >
+          <option value="">All Mapping Statuses</option>
+          <option value="MAPPED">MAPPED</option>
+          <option value="UNMAPPED">UNMAPPED</option>
+        </select>
+      </div>
+
+      {error && (
+        <div className="rounded-md bg-red-50 p-2.5 text-xs text-red-700">
+          {error}
+        </div>
+      )}
+
+      {loading ? (
+        <p className="text-xs text-zinc-500">Loading biometric input logs...</p>
+      ) : items.length === 0 ? (
+        <p className="text-xs text-zinc-500">
+          No biometric input logs found for the selected filters.
+        </p>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="min-w-full divide-y divide-zinc-200 text-xs">
+            <thead className="bg-zinc-50 text-left font-semibold text-zinc-600">
+              <tr>
+                <th className="px-3 py-2">Employee</th>
+                <th className="px-3 py-2">Device PIN</th>
+                <th className="px-3 py-2">Device Serial</th>
+                <th className="px-3 py-2">Timestamp</th>
+                <th className="px-3 py-2">attState</th>
+                <th className="px-3 py-2">Mapping</th>
+                <th className="px-3 py-2">Processing</th>
+                <th className="px-3 py-2">Raw ID</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-zinc-100">
+              {items.map((item) => (
+                <tr key={item.id}>
+                  <td className="px-3 py-2">
+                    {item.employeeName
+                      ? `${item.employeeName} (${item.employeeCode ?? item.employeeId})`
+                      : 'Unmapped'}
+                  </td>
+                  <td className="px-3 py-2 font-mono">{item.deviceUserPin}</td>
+                  <td className="px-3 py-2 font-mono">{item.serialNumber}</td>
+                  <td className="px-3 py-2">
+                    {new Date(item.punchTime).toLocaleString()}
+                  </td>
+                  <td className="px-3 py-2">{item.attState ?? '-'}</td>
+                  <td className="px-3 py-2">
+                    <span
+                      className={
+                        item.mappingStatus === 'MAPPED'
+                          ? 'text-emerald-700 font-medium'
+                          : 'text-amber-700 font-medium'
+                      }
+                    >
+                      {item.mappingStatus}
+                    </span>
+                  </td>
+                  <td className="px-3 py-2">{item.processingStatus}</td>
+                  <td className="px-3 py-2 font-mono text-zinc-400">
+                    {item.id}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      <div className="flex items-center justify-between text-xs text-zinc-600">
+        <span>Total: {total}</span>
+        <div className="flex gap-2">
+          <button
+            type="button"
+            disabled={page <= 1 || loading}
+            onClick={() => setPage((p) => Math.max(1, p - 1))}
+            className="rounded border border-zinc-300 px-2.5 py-1 disabled:opacity-50"
+          >
+            Previous
+          </button>
+          <span>Page {page}</span>
+          <button
+            type="button"
+            disabled={page * 20 >= total || loading}
+            onClick={() => setPage((p) => p + 1)}
+            className="rounded border border-zinc-300 px-2.5 py-1 disabled:opacity-50"
+          >
+            Next
+          </button>
+        </div>
       </div>
     </div>
   );

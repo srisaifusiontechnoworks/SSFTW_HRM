@@ -93,12 +93,25 @@ export interface EmployeeRecord {
   designation: string;
   designationId: string | null;
   departmentId: string | null;
+  assignedHrId?: string | null;
   employmentType?: EmploymentType;
   employmentStatus: EmploymentStatus;
   hireDate: string;
   baseSalary: string | number;
   department: { id: string; code: string; name: string } | null;
   designationRef: { id: string; name: string } | null;
+  assignedHr?: {
+    id: string;
+    username: string;
+    email: string | null;
+    category: string;
+    status: AccountStatus;
+    employee?: {
+      firstName: string;
+      lastName: string;
+      employeeCode: string;
+    } | null;
+  } | null;
   guardians?: EmployeeGuardianRecord[];
   user: {
     id: string;
@@ -182,6 +195,7 @@ export interface UpdateEmployeePayload {
   bloodGroup?: string | null;
   phone?: string | null;
   email?: string | null;
+<<<<<<< HEAD
   address?: string | null;
   permanentAddressLine1?: string | null;
   permanentAddressLine2?: string | null;
@@ -206,6 +220,9 @@ export interface UpdateEmployeePayload {
   employmentStatus?: EmploymentStatus;
   educationEnabled?: boolean;
   educationRecords?: EmployeeEducationRecord[];
+=======
+  assignedHrId?: string | null;
+>>>>>>> 9ef4ef764051911ae00a1f7da035f67bc53f6f55
 }
 
 export async function fetchEmployees(params: {
@@ -245,6 +262,13 @@ export async function updateEmployee(
     payload,
   );
   return res.data;
+}
+
+export async function archiveEmployee(id: string, reason: string) {
+  const { data } = await apiClient.delete(`/employees/${id}`, {
+    data: { reason },
+  });
+  return data;
 }
 
 export async function updateEmployeeStatus(id: string, status: AccountStatus) {

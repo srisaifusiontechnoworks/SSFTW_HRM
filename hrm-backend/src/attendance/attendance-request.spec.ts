@@ -59,7 +59,11 @@ describe('AttendanceRequestService', () => {
   const empActor = {
     id: 'user-emp-1',
     username: 'emp1',
+    email: 'emp1@ssftw.local',
+    status: 'ACTIVE' as const,
+    mustChangePassword: false,
     category: UserCategory.EMPLOYEE,
+    roles: ['EMPLOYEE'],
     permissions: ['self_attendance:read'],
     departmentScopeIds: [],
   };
@@ -67,7 +71,11 @@ describe('AttendanceRequestService', () => {
   const hrActor = {
     id: 'user-hr-1',
     username: 'hr',
+    email: 'hr@ssftw.local',
+    status: 'ACTIVE' as const,
+    mustChangePassword: false,
     category: UserCategory.HR,
+    roles: ['HR'],
     permissions: ['attendance:read'],
     departmentScopeIds: [],
   };
@@ -75,7 +83,11 @@ describe('AttendanceRequestService', () => {
   const ceoActor = {
     id: 'user-ceo-1',
     username: 'ceo',
+    email: 'ceo@ssftw.local',
+    status: 'ACTIVE' as const,
+    mustChangePassword: false,
     category: UserCategory.CEO,
+    roles: ['CEO'],
     permissions: ['attendance:read', 'attendance:manage'],
     departmentScopeIds: [],
   };

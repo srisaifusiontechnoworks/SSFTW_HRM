@@ -47,6 +47,7 @@ describe('CalendarAndLeaveEvaluationService (Step D)', () => {
     actualCheckOut: withPunches ? '2026-12-24T18:00:00.000Z' : null,
     scheduledDurationMinutes: 540,
     configuredBreakMinutes: 45,
+    gracePeriodMinutes: 15,
     actualBreakMinutes: null,
     grossElapsedMinutes: withPunches ? 540 : null,
     actualWorkingMinutes: withPunches ? 540 : null,

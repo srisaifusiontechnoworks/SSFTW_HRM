@@ -33,8 +33,19 @@ export class AuthService {
       throw new BadRequestException('Username and password are required');
     }
 
-    const user = await this.prisma.user.findUnique({
-      where: { username: normalizedUsername },
+    const matches = await this.prisma.user.findMany({
+      where: {
+        OR: [
+          { username: { equals: normalizedUsername, mode: 'insensitive' } },
+          { email: { equals: normalizedUsername, mode: 'insensitive' } },
+          {
+            employee: {
+              employeeCode: { equals: normalizedUsername, mode: 'insensitive' },
+            },
+          },
+        ],
+      },
+      take: 2,
       select: {
         id: true,
         username: true,
@@ -54,6 +65,8 @@ export class AuthService {
         },
       },
     });
+
+    const user = matches.length === 1 ? matches[0] : null;
 
     const isPasswordValid = verifyPassword(
       password,

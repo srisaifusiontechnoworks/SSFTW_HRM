@@ -1369,11 +1369,19 @@ describe('Leave Management (E2E)', () => {
     expect(Number(applyRes.body.bridgedDays)).toBe(0);
 
     const attendanceService = app.get(AttendanceService);
-    const createdAtt = await attendanceService.createManual(
+    await attendanceService.createManual(
       { employeeId: emp.id, date: '2026-11-07', status: 'ABSENT' },
       hrUserId,
     );
-    expect(createdAtt.status).toBe('ABSENT');
+    const createdAtt = await prisma.attendance.findUnique({
+      where: {
+        employeeId_date: {
+          employeeId: emp.id,
+          date: new Date('2026-11-07T00:00:00.000Z'),
+        },
+      },
+    });
+    expect(createdAtt?.status).toBe('ABSENT');
 
     const updatedReq = await prisma.leaveRequest.findUnique({
       where: { id: applyRes.body.id },

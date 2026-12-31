@@ -2,6 +2,7 @@ import { useState } from 'react';
 import {
   Activity,
   AlertTriangle,
+  Banknote,
   CalendarCheck,
   CalendarOff,
   Clock,
@@ -11,6 +12,7 @@ import {
   LogOut,
   Menu,
   Settings,
+  Timer,
   Users,
   X,
 } from 'lucide-react';
@@ -27,6 +29,8 @@ const PPC_NAV = [
   { label: 'Machine Status', path: '/supervisor/machines', icon: Cpu },
   { label: 'Operational Issues', path: '/supervisor/issues', icon: AlertTriangle },
   { label: 'My Leave', path: '/supervisor/leave', icon: CalendarOff },
+  { label: 'Overtime', path: '/supervisor/overtime', icon: Timer },
+  { label: 'My Advance', path: '/supervisor/advance', icon: Banknote },
   { label: 'Account Settings', path: '/supervisor/settings', icon: Settings },
 ] as const;
 
@@ -39,6 +43,8 @@ const SUPERVISOR_OPS_NAV = [
   { label: 'Machine Status', path: '/supervisor/machines', icon: Cpu },
   { label: 'Operational Issues', path: '/supervisor/issues', icon: AlertTriangle },
   { label: 'My Leave', path: '/supervisor/leave', icon: CalendarOff },
+  { label: 'Overtime', path: '/supervisor/overtime', icon: Timer },
+  { label: 'My Advance', path: '/supervisor/advance', icon: Banknote },
   { label: 'Account Settings', path: '/supervisor/settings', icon: Settings },
 ] as const;
 

@@ -8,6 +8,7 @@ import { LeaveCalculationService } from './leave-calculation.service.js';
 import { LeaveEntitlementService } from './leave-entitlement.service.js';
 import { LeaveNotificationOutboxService } from './leave-notification.outbox.js';
 import { LeaveRegularizationService } from './leave-regularization.service.js';
+import { UninformedAbsenceDetectionService } from './uninformed-absence-detection.service.js';
 import { LeaveSupervisorService } from './leave-supervisor.service.js';
 import { LeavesController } from './leaves.controller.js';
 import { LeavesService } from './leaves.service.js';
@@ -23,6 +24,7 @@ import { LeavesService } from './leaves.service.js';
     LeaveCalculationService,
     LeaveSupervisorService,
     LeaveRegularizationService,
+    UninformedAbsenceDetectionService,
     LeaveNotificationOutboxService,
   ],
   exports: [

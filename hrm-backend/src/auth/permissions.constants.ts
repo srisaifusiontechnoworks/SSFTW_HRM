@@ -59,10 +59,42 @@ export const PERMISSION_CATALOGUE = [
 
   // Financial and reporting
   { code: 'company_reports:read', resource: 'company_reports', action: 'read', description: 'View company-wide reports', status: 'NEEDS_DESIGN' },
-  { code: 'payroll:read', resource: 'payroll', action: 'read', description: 'View payroll runs and payslips', status: 'INTEGRATION_CONTRACT' },
-  { code: 'payroll:process', resource: 'payroll', action: 'process', description: 'Process payroll runs', status: 'INTEGRATION_CONTRACT' },
+  { code: 'payroll:read', resource: 'payroll', action: 'read', description: 'View payroll runs and payslips', status: 'ACTIVE' },
+  { code: 'payroll:process', resource: 'payroll', action: 'process', description: 'Process payroll runs', status: 'ACTIVE' },
+  { code: 'payroll:structure_manage', resource: 'payroll', action: 'structure_manage', description: 'Manage employee salary structures', status: 'ACTIVE' },
+  { code: 'payroll:approve_executive', resource: 'payroll', action: 'approve_executive', description: 'Executive approval of payroll runs', status: 'ACTIVE' },
+  { code: 'payroll:pay', resource: 'payroll', action: 'pay', description: 'Execute payroll payments', status: 'ACTIVE' },
   { code: 'accounts:read', resource: 'accounts', action: 'read', description: 'View accounts data', status: 'NEEDS_DESIGN' },
   { code: 'accounts:manage', resource: 'accounts', action: 'manage', description: 'Manage accounts data', status: 'NEEDS_DESIGN' },
+
+  // Overtime
+  { code: 'overtime:lookup', resource: 'overtime', action: 'lookup', description: 'Lookup eligible supervisors, departments, and employees for OT', status: 'ACTIVE' },
+  { code: 'overtime:read', resource: 'overtime', action: 'read', description: 'View overtime requests and workflow history within scope', status: 'ACTIVE' },
+  { code: 'overtime:create_planned', resource: 'overtime', action: 'create_planned', description: 'Create planned overtime requests', status: 'ACTIVE' },
+  { code: 'overtime:create_emergency', resource: 'overtime', action: 'create_emergency', description: 'Create emergency overtime requests', status: 'ACTIVE' },
+  { code: 'overtime:assign_employees', resource: 'overtime', action: 'assign_employees', description: 'Assign or update employees on overtime requests', status: 'ACTIVE' },
+  { code: 'overtime:approve', resource: 'overtime', action: 'approve', description: 'Review and approve/reject/return overtime requests', status: 'ACTIVE' },
+  { code: 'overtime:verify_attendance', resource: 'overtime', action: 'verify_attendance', description: 'Verify attendance for approved overtime', status: 'ACTIVE' },
+  { code: 'overtime:cancel', resource: 'overtime', action: 'cancel', description: 'Cancel overtime requests', status: 'ACTIVE' },
+  { code: 'overtime:eligibility_read', resource: 'overtime', action: 'eligibility_read', description: 'View employee overtime eligibility', status: 'ACTIVE' },
+  { code: 'overtime:eligibility_manage', resource: 'overtime', action: 'eligibility_manage', description: 'Manage employee overtime eligibility', status: 'ACTIVE' },
+  { code: 'overtime:rate_read', resource: 'overtime', action: 'rate_read', description: 'View overtime rate configurations', status: 'ACTIVE' },
+  { code: 'overtime:rate_manage', resource: 'overtime', action: 'rate_manage', description: 'Create or propose overtime rate configurations', status: 'ACTIVE' },
+  { code: 'overtime:rate_approve', resource: 'overtime', action: 'rate_approve', description: 'Executive approval of overtime rate configurations', status: 'ACTIVE' },
+
+  // Advance
+  { code: 'advance:salary_component_read', resource: 'advance', action: 'salary_component_read', description: 'View trusted salary components for advance policy', status: 'ACTIVE' },
+  { code: 'advance:read', resource: 'advance', action: 'read', description: 'View advance policies and requests', status: 'ACTIVE' },
+  { code: 'advance:policy_manage', resource: 'advance', action: 'policy_manage', description: 'Create or propose advance policies', status: 'ACTIVE' },
+  { code: 'advance:approve_executive', resource: 'advance', action: 'approve_executive', description: 'Executive approval of advance policies and requests', status: 'ACTIVE' },
+  { code: 'advance:self_read', resource: 'advance', action: 'self_read', description: 'View own advance requests', status: 'ACTIVE' },
+  { code: 'advance:self_apply', resource: 'advance', action: 'self_apply', description: 'Apply for own salary advance or loan', status: 'ACTIVE' },
+  { code: 'advance:review_hr', resource: 'advance', action: 'review_hr', description: 'HR review of advance requests', status: 'ACTIVE' },
+  { code: 'advance:disburse', resource: 'advance', action: 'disburse', description: 'Disburse approved advance requests', status: 'ACTIVE' },
+  { code: 'advance:repayment_manage', resource: 'advance', action: 'repayment_manage', description: 'Record advance repayments', status: 'ACTIVE' },
+  { code: 'advance:financial_read', resource: 'advance', action: 'financial_read', description: 'View advance request financial context', status: 'ACTIVE' },
+  { code: 'advance:executive_read', resource: 'advance', action: 'executive_read', description: 'View executive advance summary', status: 'ACTIVE' },
+  { code: 'advance:repayment_reverse', resource: 'advance', action: 'repayment_reverse', description: 'Reverse advance repayments', status: 'ACTIVE' },
 ] as const;
 
 export type PermissionCode = (typeof PERMISSION_CATALOGUE)[number]['code'];

@@ -688,7 +688,7 @@ export class LeavesService {
     return [...ledgerRows, ...lopHistoryItems].sort((a, b) => {
       if (b.year !== a.year) return b.year - a.year;
       if (b.month !== a.month) return b.month - a.month;
-      return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+      return new Date(b.createdAt ?? 0).getTime() - new Date(a.createdAt ?? 0).getTime();
     });
   }
 

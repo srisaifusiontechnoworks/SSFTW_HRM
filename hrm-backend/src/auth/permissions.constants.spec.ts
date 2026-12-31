@@ -6,11 +6,11 @@ import {
 } from './permissions.constants.js';
 
 describe('RBAC Permission Catalogue (M6.2.5.3.9.4)', () => {
-  it('contains 36 unique permission codes with 15 ACTIVE permissions', () => {
+  it('contains 64 unique permission codes with 45 ACTIVE permissions', () => {
     const codes = PERMISSION_CATALOGUE.map((p) => p.code);
-    expect(codes).toHaveLength(36);
-    expect(new Set(codes).size).toBe(36);
-    expect(ACTIVE_PERMISSIONS).toHaveLength(15);
+    expect(codes).toHaveLength(64);
+    expect(new Set(codes).size).toBe(64);
+    expect(ACTIVE_PERMISSIONS).toHaveLength(45);
   });
 
   it('grants identical active permissions to CEO and CIO', () => {

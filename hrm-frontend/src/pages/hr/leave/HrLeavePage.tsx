@@ -42,7 +42,9 @@ export function HrLeavePage() {
     requestCancellation,
   } = useLeaveMyData();
 
-  const [tab, setTab] = useState<'my' | 'approvals' | 'admin'>('approvals');
+  const [tab, setTab] = useState<'my' | 'approvals' | 'admin' | 'uninformed'>(
+    'approvals',
+  );
 
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
@@ -322,6 +324,17 @@ export function HrLeavePage() {
             }`}
           >
             Leave Admin
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('uninformed')}
+            className={`min-h-[44px] rounded-xl px-5 py-2.5 text-sm font-semibold transition ${
+              tab === 'uninformed'
+                ? 'bg-[#356DF3] text-white shadow-xs'
+                : 'border border-[#E5EAF1] bg-white text-[#172B45] hover:bg-[#F5F7FA]'
+            }`}
+          >
+            Uninformed Absences
           </button>
         </div>
       </div>
@@ -960,10 +973,193 @@ export function HrLeavePage() {
           </div>
         </div>
       )}
+      {tab === 'uninformed' && <UninformedAbsencesQueue />}
       <LeaveWorkflowHistoryModal
         leaveRequestId={workflowRequestId}
         onClose={() => setWorkflowRequestId(null)}
       />
+    </div>
+  );
+}
+
+function UninformedAbsencesQueue() {
+  const [items, setItems] = useState<
+    Array<{
+      id: string;
+      employeeId: string;
+      startDate: string;
+      endDate: string;
+      status?: string;
+      investigationReason: string;
+      routingStatus?: string | null;
+      routingError?: string | null;
+      employee?: {
+        employeeCode?: string;
+        firstName?: string;
+        lastName?: string;
+        department?: { name?: string } | null;
+      } | null;
+    }>
+  >([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState<string | null>(null);
+  const [resolvingId, setResolvingId] = useState<string | null>(null);
+  const [clInput, setClInput] = useState<Record<string, string>>({});
+  const [lopInput, setLopInput] = useState<Record<string, string>>({});
+  const [remarksInput, setRemarksInput] = useState<Record<string, string>>({});
+
+  const loadQueue = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await leavesApi.listUnauthorizedAbsences();
+      const rows = Array.isArray(res.data) ? res.data : [];
+      setItems(rows as typeof items);
+    } catch {
+      setError('Failed to load uninformed absence cases');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadQueue();
+  }, []);
+
+  const pendingItems = items.filter((i) => i.status === 'PENDING');
+
+  const handleResolve = async (id: string) => {
+    const clDays = Number(clInput[id] ?? 0);
+    const lopDays = Number(lopInput[id] ?? 1);
+    const remarks = (remarksInput[id] ?? '').trim();
+    if (!remarks) {
+      setError('Remarks are required to resolve an uninformed absence');
+      return;
+    }
+    if (clDays < 0 || lopDays < 0 || clDays + lopDays <= 0) {
+      setError('CL and LOP days must be non-negative and sum to > 0');
+      return;
+    }
+    setResolvingId(id);
+    setError(null);
+    setSuccess(null);
+    try {
+      await leavesApi.resolveUninformedAbsence(id, { clDays, lopDays, remarks });
+      setSuccess('Uninformed absence resolved.');
+      await loadQueue();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Failed to resolve uninformed absence',
+      );
+    } finally {
+      setResolvingId(null);
+    }
+  };
+
+  return (
+    <div className="rounded-2xl border border-[#E5EAF1] bg-white p-6 space-y-4">
+      <div className="flex items-center justify-between">
+        <div>
+          <h2 className="text-base font-semibold text-[#172B45]">
+            Uninformed Absences Queue
+          </h2>
+          <p className="text-xs text-[#64748B]">
+            Pending cases: {pendingItems.length}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => void loadQueue()}
+          className="rounded-lg border border-[#E5EAF1] px-3 py-1.5 text-xs font-medium text-[#172B45] hover:bg-[#F5F7FA]"
+        >
+          Refresh
+        </button>
+      </div>
+
+      {error && (
+        <div className="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700">
+          {error}
+        </div>
+      )}
+      {success && (
+        <div className="rounded-lg bg-emerald-50 px-3 py-2 text-xs text-emerald-700">
+          {success}
+        </div>
+      )}
+
+      {loading ? (
+        <p className="text-sm text-[#64748B]">Loading uninformed absences...</p>
+      ) : pendingItems.length === 0 ? (
+        <p className="text-sm text-[#64748B]">
+          No pending uninformed absence cases.
+        </p>
+      ) : (
+        <div className="space-y-3">
+          {pendingItems.map((item) => (
+            <div
+              key={item.id}
+              className="rounded-xl border border-[#E5EAF1] p-4 space-y-3"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-sm font-semibold text-[#172B45]">
+                  {item.employee
+                    ? `${item.employee.firstName ?? ''} ${item.employee.lastName ?? ''} (${item.employee.employeeCode ?? item.employeeId})`
+                    : item.employeeId}{' '}
+                  • {item.startDate.slice(0, 10)}
+                </div>
+                {item.routingStatus === 'FAILED' && (
+                  <span className="rounded bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800">
+                    Routing Failed: {item.routingError ?? 'Missing Assigned HR'}
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-[#64748B]">{item.investigationReason}</p>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-4">
+                <input
+                  type="number"
+                  step="0.5"
+                  min="0"
+                  placeholder="CL Days (e.g. 0.5)"
+                  value={clInput[item.id] ?? '0'}
+                  onChange={(e) =>
+                    setClInput((p) => ({ ...p, [item.id]: e.target.value }))
+                  }
+                  className="rounded-lg border border-[#E5EAF1] px-2.5 py-1.5 text-xs"
+                />
+                <input
+                  type="number"
+                  step="0.5"
+                  min="0"
+                  placeholder="LOP Days (e.g. 0.5)"
+                  value={lopInput[item.id] ?? '1'}
+                  onChange={(e) =>
+                    setLopInput((p) => ({ ...p, [item.id]: e.target.value }))
+                  }
+                  className="rounded-lg border border-[#E5EAF1] px-2.5 py-1.5 text-xs"
+                />
+                <input
+                  type="text"
+                  placeholder="Mandatory remarks"
+                  value={remarksInput[item.id] ?? ''}
+                  onChange={(e) =>
+                    setRemarksInput((p) => ({ ...p, [item.id]: e.target.value }))
+                  }
+                  className="rounded-lg border border-[#E5EAF1] px-2.5 py-1.5 text-xs"
+                />
+                <button
+                  type="button"
+                  disabled={resolvingId === item.id}
+                  onClick={() => void handleResolve(item.id)}
+                  className="rounded-lg bg-[#356DF3] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#2557D6] disabled:opacity-50"
+                >
+                  {resolvingId === item.id ? 'Resolving...' : 'Resolve'}
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

@@ -262,9 +262,14 @@ model User {
   departmentApprovalsMade     DepartmentApprovalAuthority[]  @relation("DepartmentManagerAssigner")
   shiftAssignmentsMade        EmployeeShiftAssignment[]      @relation("ShiftAssigner")
   probationEligibilityChanges ProbationEligibilityHistory[]  @relation("ProbationEligibilityActor")
+  overtimeEligibilityChanges  OvertimeEligibilityHistory[]   @relation("OvertimeEligibilityActor")
+  overtimeRequestsCreated     OvertimeRequest[]              @relation("OvertimeRequester")
+  overtimeRatesProposed       OvertimeRateConfig[]           @relation("OvertimeRateProposer")
+  overtimeRatesReviewed       OvertimeRateConfig[]           @relation("OvertimeRateReviewer")
   leaveLedgersCreated         LeaveLedger[]                  @relation("LeaveLedgerCreator")
   leaveCancellationsReviewed  LeaveCancellation[]            @relation("LeaveCancellationReviewer")
   uninformedAbsencesDecided   UninformedAbsence[]            @relation("UninformedAbsenceDecider")
+  assignedEmployeesHr         Employee[]                     @relation("EmployeeAssignedHr")
   notificationsReceived       NotificationOutbox[]           @relation("NotificationRecipient")
   pushSubscriptions           PushSubscription[]
   inAppNotifications          InAppNotification[]
@@ -480,16 +485,22 @@ model Employee {
   designation           String
   designationId         String?
   departmentId          String?
+  assignedHrId          String?
   employmentType        EmploymentType   @default(FULL_TIME)
   employmentStatus      EmploymentStatus @default(ACTIVE)
-  hireDate              DateTime
-  baseSalary            Decimal          @db.Decimal(12, 2)
-  createdAt             DateTime         @default(now())
+  hireDate                      DateTime
+  baseSalary                    Decimal          @db.Decimal(12, 2)
+  payrollEligible               Boolean          @default(false)
+  payrollEligibilityUpdatedById String?
+  payrollEligibilityUpdatedAt   DateTime?
+  createdAt                     DateTime         @default(now())
   updatedAt             DateTime         @updatedAt
 
   // Mandatory 1-to-1 relationship with User
   userId String @unique
   user   User   @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  assignedHr                  User?                          @relation("EmployeeAssignedHr", fields: [assignedHrId], references: [id], onDelete: SetNull)
 
   department                  Department?                    @relation(fields: [departmentId], references: [id], onDelete: SetNull)
   designationRef              Designation?                   @relation(fields: [designationId], references: [id], onDelete: SetNull)
@@ -517,9 +528,14 @@ model Employee {
   documentAcknowledgements    EmployeeDocumentAcknowledgement[]
   attendanceRequests          AttendanceRequest[]
 
+  deletedAt   DateTime?
+  deletedById String?
+
   @@index([departmentId])
   @@index([designationId])
+  @@index([assignedHrId])
   @@index([employmentStatus])
+  @@index([deletedAt])
 }
 
 model EmployeeGuardian {
@@ -645,6 +661,35 @@ model EmployeeDocumentAcknowledgement {
 
   @@unique([documentId, employeeId])
   @@index([employeeId])
+}
+
+model StoredBinaryContent {
+  id              String              @id @default(cuid())
+  content         Bytes
+  checksumSha256  String
+  sizeBytes       Int
+  mimeType        String
+  encryptionAlg   String              @default("NONE")
+  encryptionKeyId String?
+  iv              Bytes?
+  authTag         Bytes?
+  createdAt       DateTime            @default(now())
+  owner           BinaryContentOwner?
+}
+
+model BinaryContentOwner {
+  id              String              @id @default(cuid())
+  binaryContentId String              @unique
+  binaryContent   StoredBinaryContent @relation(fields: [binaryContentId], references: [id], onDelete: Restrict)
+  ownerModule     String
+  ownerRecordId   String
+  purpose         String?
+  version         Int                 @default(1)
+  isActive        Boolean             @default(true)
+  retiredAt       DateTime?
+  createdAt       DateTime            @default(now())
+
+  @@index([ownerModule, ownerRecordId, isActive])
 }
 
 model Attendance {
@@ -935,32 +980,52 @@ model LeaveCancellation {
   @@index([requestedByEmployeeId])
 }
 
+enum UninformedAbsenceStatus {
+  PENDING
+  RESOLVED
+  DISMISSED
+}
+
+enum UninformedAbsenceSource {
+  AUTO_MIDPOINT
+  MANUAL
+}
+
 model UninformedAbsence {
-  id                  String          @id @default(cuid())
+  id                  String                  @id @default(cuid())
   employeeId          String
-  startDate           DateTime        @db.Date
-  endDate             DateTime        @db.Date
+  startDate           DateTime                @db.Date
+  endDate             DateTime                @db.Date
+  status              UninformedAbsenceStatus @default(RESOLVED)
+  source              UninformedAbsenceSource @default(MANUAL)
   investigationReason String
-  decision            AbsenceDecision
-  clDays              Decimal         @default(0) @db.Decimal(5, 2)
-  lopDays             Decimal         @default(0) @db.Decimal(5, 2)
-  decidedById         String
-  decidedAt           DateTime        @default(now())
+  decision            AbsenceDecision?
+  clDays              Decimal                 @default(0) @db.Decimal(5, 2)
+  lopDays             Decimal                 @default(0) @db.Decimal(5, 2)
+  decidedById         String?
+  decidedAt           DateTime?
+  dismissalReason     String?
+  shiftId             String?
+  midpointAt          DateTime?
+  routingStatus       String?
+  routingError        String?
   remarks             String?
-  createdAt           DateTime        @default(now())
+  createdAt           DateTime                @default(now())
 
   employee  Employee               @relation(fields: [employeeId], references: [id], onDelete: Restrict)
-  decidedBy User                   @relation("UninformedAbsenceDecider", fields: [decidedById], references: [id], onDelete: Restrict)
+  decidedBy User?                  @relation("UninformedAbsenceDecider", fields: [decidedById], references: [id], onDelete: Restrict)
   days      UninformedAbsenceDay[]
 
   @@index([employeeId, startDate, endDate])
+  @@index([status, startDate, endDate])
 }
 
 model UninformedAbsenceDay {
   id                  String            @id @default(cuid())
   uninformedAbsenceId String
   date                DateTime          @db.Date
-  lopDays             Decimal           @db.Decimal(4, 2)
+  clDays              Decimal           @default(0) @db.Decimal(4, 2)
+  lopDays             Decimal           @default(0) @db.Decimal(4, 2)
   createdAt           DateTime          @default(now())
   uninformedAbsence   UninformedAbsence @relation(fields: [uninformedAbsenceId], references: [id], onDelete: Cascade)
 
@@ -1089,9 +1154,11 @@ model PayrollRun {
   createdAt     DateTime      @default(now())
   updatedAt     DateTime      @updatedAt
 
-  processedBy User?     @relation("PayrollProcessor", fields: [processedById], references: [id], onDelete: SetNull)
-  approvedBy  User?     @relation("PayrollApprover", fields: [approvedById], references: [id], onDelete: SetNull)
+  processedBy User?                        @relation("PayrollProcessor", fields: [processedById], references: [id], onDelete: SetNull)
+  approvedBy  User?                        @relation("PayrollApprover", fields: [approvedById], references: [id], onDelete: SetNull)
   payslips    Payslip[]
+  snapshots   PayrollEmployeeSnapshot[]
+  otConsumed  PayrollOvertimeConsumption[]
 
   @@unique([periodStart, periodEnd])
   @@index([status])
@@ -1110,8 +1177,11 @@ model Payslip {
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
 
-  payrollRun PayrollRun @relation(fields: [payrollRunId], references: [id], onDelete: Cascade)
-  employee   Employee   @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  payrollRun  PayrollRun          @relation(fields: [payrollRunId], references: [id], onDelete: Cascade)
+  employee    Employee            @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  payments    PayrollPayment[]
+  adjustments PayrollAdjustment[]
+  versions    PayslipVersion[]
 
   @@unique([payrollRunId, employeeId])
   @@index([employeeId])
@@ -1284,6 +1354,9 @@ enum WorkflowModuleType {
   ATTENDANCE_REGULARIZATION
   ORG_CHANGE
   OVERTIME
+  ADVANCE
+  ADVANCE_POLICY
+  PAYROLL
   PURCHASE
   STORE
 }
@@ -1689,4 +1762,823 @@ model WorkflowHistory {
 
   @@index([workflowInstanceId, createdAt])
 
+}
+
+// ---------------------------------------------------------------------------
+// Overtime Management
+// ---------------------------------------------------------------------------
+
+enum OvertimeType {
+  PLANNED
+  EMERGENCY
+}
+
+enum OvertimeStatus {
+  PENDING_APPROVAL
+  RETURNED_TO_SUPERVISOR
+  APPROVED_AWAITING_ATTENDANCE
+  ATTENDANCE_VERIFIED
+  ATTENDANCE_MISMATCH
+  PAYROLL_READY
+  REJECTED
+  CANCELLED
+}
+
+enum OvertimeRateStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum OtVerificationOutcome {
+  PENDING
+  VERIFIED
+  MISSING_IN
+  MISSING_OUT
+  LATE_IN
+  EARLY_CHECKOUT
+  LATE_OUT_BEYOND_GRACE
+}
+
+enum OtInvestigationDecision {
+  NET_HOURS
+  FULL_SCHEDULED
+}
+
+enum OtFinalApprovalStatus {
+  NOT_REQUIRED
+  PENDING_SUPERVISOR
+  PENDING_PPC
+  PENDING_MANAGER
+  PENDING_HR
+  PENDING_CEO
+  APPROVED
+  REJECTED
+}
+
+enum OtAmendmentType {
+  SCHEDULE_AMENDMENT
+  CANCELLATION
+}
+
+enum OtAmendmentStatus {
+  PENDING_MANAGER
+  PENDING_CEO
+  APPROVED
+  REJECTED
+}
+
+model OvertimeEligibilityHistory {
+  id                String   @id @default(cuid())
+  employeeId        String
+  previousEligible  Boolean
+  eligible          Boolean
+  reason            String
+  changedById       String
+  changedAt         DateTime @default(now())
+
+  changedBy User @relation("OvertimeEligibilityActor", fields: [changedById], references: [id], onDelete: Restrict)
+
+  @@index([employeeId, changedAt])
+}
+
+model OvertimeRequest {
+  id                  String         @id @default(cuid())
+  type                OvertimeType
+  status              OvertimeStatus @default(PENDING_APPROVAL)
+  jobName             String
+  workDescription     String
+  jobCode             String?
+  departmentId        String
+  reason              String
+  requiredEmployees   Int            @default(1)
+  otDate              DateTime       @db.Date
+  startTime           String
+  endTime             String
+  actualWorkStart     DateTime?
+  requesterUserId     String
+  supervisorUserId    String?
+  rateMultiplierSnap  Decimal?       @db.Decimal(5, 2)
+  cancellationReason  String?
+  cancelledById       String?
+  cancelledAt         DateTime?
+  createdAt           DateTime       @default(now())
+  updatedAt           DateTime       @updatedAt
+
+  requester   User                        @relation("OvertimeRequester", fields: [requesterUserId], references: [id], onDelete: Restrict)
+  assignments OvertimeAssignment[]
+  history     OvertimeAssignmentHistory[]
+  amendments  OvertimeAmendmentRequest[]
+
+  @@index([departmentId, otDate])
+  @@index([status, otDate])
+  @@index([requesterUserId])
+}
+
+model OvertimeAssignment {
+  id                  String                @id @default(cuid())
+  overtimeRequestId   String
+  employeeId          String
+  shiftCode           String?
+  attendanceStatus    String                @default("PENDING")
+  attendanceNotes     String?
+  outcome             OtVerificationOutcome @default(PENDING)
+  scheduledMinutes    Int?
+  netEligibleMinutes  Int?
+  payableMinutes      Int?
+  graceMinutesSnap    Int?
+  verifiedAt          DateTime?
+  verifiedById        String?
+  finalApprovalStatus OtFinalApprovalStatus @default(NOT_REQUIRED)
+  payrollConsumedAt   DateTime?
+  payrollRunId        String?
+  createdAt           DateTime              @default(now())
+
+  overtimeRequest OvertimeRequest                @relation(fields: [overtimeRequestId], references: [id], onDelete: Cascade)
+  investigations  OvertimeInvestigationHistory[]
+  verifications   OvertimeVerificationHistory[]
+
+  @@unique([overtimeRequestId, employeeId])
+  @@index([employeeId])
+  @@index([outcome, finalApprovalStatus])
+}
+
+model OvertimeConfig {
+  id            String   @id @default(cuid())
+  graceMinutes  Int
+  effectiveFrom DateTime @db.Date
+  reason        String
+  createdById   String
+  createdAt     DateTime @default(now())
+
+  @@index([effectiveFrom, createdAt])
+}
+
+model OvertimeInvestigationHistory {
+  id                     String                  @id @default(cuid())
+  overtimeAssignmentId   String
+  eventType              String                  @default("APPROVAL")
+  decision               OtInvestigationDecision
+  previousDecision       String?
+  selectedPayableMinutes Int
+  previousPayableMinutes Int?
+  newPayableMinutes      Int?
+  netEligibleMinutesSnap Int
+  reason                 String
+  actorUserId            String
+  stage                  String
+  approvalStatus         String
+  originalRejectionStage String?
+  resumedStage           String?
+  remarks                String?
+  createdAt              DateTime                @default(now())
+
+  assignment OvertimeAssignment @relation(fields: [overtimeAssignmentId], references: [id], onDelete: Restrict)
+
+  @@index([overtimeAssignmentId, createdAt])
+}
+
+model OvertimeVerificationHistory {
+  id                   String                @id @default(cuid())
+  overtimeAssignmentId String
+  eventType            String                @default("ATTENDANCE_VERIFICATION")
+  outcome              OtVerificationOutcome
+  scheduledMinutes     Int
+  netEligibleMinutes   Int
+  payableMinutes       Int
+  actorUserId          String
+  reason               String?
+  createdAt            DateTime              @default(now())
+
+  assignment OvertimeAssignment @relation(fields: [overtimeAssignmentId], references: [id], onDelete: Restrict)
+
+  @@index([overtimeAssignmentId, createdAt])
+}
+
+model OvertimeAmendmentRequest {
+  id                  String            @id @default(cuid())
+  overtimeRequestId   String
+  type                OtAmendmentType
+  status              OtAmendmentStatus @default(PENDING_MANAGER)
+  originalSnapshot    Json
+  proposedOtDate      DateTime?         @db.Date
+  proposedStartTime   String?
+  proposedEndTime     String?
+  reason              String
+  requestedById       String
+  managerReviewedById String?
+  managerReviewedAt   DateTime?
+  managerRemarks      String?
+  ceoReviewedById     String?
+  ceoReviewedAt       DateTime?
+  ceoRemarks          String?
+  createdAt           DateTime          @default(now())
+  updatedAt           DateTime          @updatedAt
+
+  overtimeRequest OvertimeRequest @relation(fields: [overtimeRequestId], references: [id], onDelete: Restrict)
+
+  @@index([overtimeRequestId, status])
+}
+
+model OvertimeAssignmentHistory {
+  id                String   @id @default(cuid())
+  overtimeRequestId String
+  actorUserId       String
+  action            String
+  previousEmpIds    Json?
+  newEmpIds         Json?
+  reason            String?
+  createdAt         DateTime @default(now())
+
+  overtimeRequest OvertimeRequest @relation(fields: [overtimeRequestId], references: [id], onDelete: Restrict)
+
+  @@index([overtimeRequestId, createdAt])
+}
+
+model OvertimeRateConfig {
+  id             String             @id @default(cuid())
+  rateMultiplier Decimal            @db.Decimal(5, 2)
+  effectiveFrom  DateTime           @db.Date
+  reason         String
+  status         OvertimeRateStatus @default(PENDING)
+  proposedById   String
+  reviewedById   String?
+  reviewedAt     DateTime?
+  reviewRemarks  String?
+  createdAt      DateTime           @default(now())
+
+  proposedBy User  @relation("OvertimeRateProposer", fields: [proposedById], references: [id], onDelete: Restrict)
+  reviewedBy User? @relation("OvertimeRateReviewer", fields: [reviewedById], references: [id], onDelete: Restrict)
+
+  @@index([status, effectiveFrom])
+}
+
+// ---------------------------------------------------------------------------
+// Advance Management (Task 3.2)
+// ---------------------------------------------------------------------------
+
+enum AdvanceCategory {
+  SALARY_ADVANCE
+  LOAN
+}
+
+enum AdvancePolicyStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  REJECTED
+  RETURNED
+}
+
+enum AdvanceRequestStatus {
+  PENDING_APPROVAL
+  RETURNED
+  APPROVED_AWAITING_DISBURSEMENT
+  DISBURSED
+  REPAYING
+  SETTLED
+  REJECTED
+  CANCELLED
+}
+
+enum AdvanceRepaymentMethod {
+  PAYROLL_DEDUCTION
+  MANUAL_CASH
+  MANUAL_BANK
+  FINAL_SETTLEMENT
+}
+
+model AdvancePolicy {
+  id                        String              @id @default(cuid())
+  category                  AdvanceCategory
+  version                   Int                 @default(1)
+  status                    AdvancePolicyStatus @default(DRAFT)
+  salaryComponent           String
+  maxConcurrentAdvances     Int                 @default(1)
+  maxMonthlyDeduction       Decimal             @db.Decimal(12, 2)
+  repaymentStartMonthsAfter Int                 @default(1)
+  effectiveFrom             DateTime            @db.Date
+  isActive                  Boolean             @default(false)
+  createdById               String
+  reviewedById              String?
+  reviewedAt                DateTime?
+  reviewRemarks             String?
+  createdAt                 DateTime            @default(now())
+  updatedAt                 DateTime            @updatedAt
+
+  requests AdvanceRequest[]
+
+  @@index([category, status, effectiveFrom])
+}
+
+model AdvanceRequest {
+  id                   String               @id @default(cuid())
+  employeeId           String
+  requesterUserId      String
+  policyId             String?
+  category             AdvanceCategory
+  status               AdvanceRequestStatus @default(PENDING_APPROVAL)
+  requestedAmount      Decimal              @db.Decimal(12, 2)
+  approvedAmount       Decimal?             @db.Decimal(12, 2)
+  tenureMonths         Int                  @default(1)
+  monthlyInstallment   Decimal?             @db.Decimal(12, 2)
+  reason               String
+  earnedSalarySnap     Decimal?             @db.Decimal(12, 2)
+  calculationSnap      Json?
+  isAboveCeiling       Boolean              @default(false)
+  aboveCeilingReason   String?
+  disbursedAmount      Decimal?             @db.Decimal(12, 2)
+  disbursedAt          DateTime?
+  disbursedById        String?
+  disbursementRef      String?
+  outstandingPrincipal Decimal              @default(0) @db.Decimal(12, 2)
+  reviewRemarks        String?
+  createdAt            DateTime             @default(now())
+  updatedAt            DateTime             @updatedAt
+
+  policy       AdvancePolicy?        @relation(fields: [policyId], references: [id], onDelete: Restrict)
+  disbursement AdvanceDisbursement?
+  installments AdvanceInstallment[]
+  repayments   AdvanceRepayment[]
+
+  @@index([employeeId, status])
+  @@index([requesterUserId])
+}
+
+model AdvanceDisbursement {
+  id               String   @id @default(cuid())
+  advanceRequestId String   @unique
+  approvedAmount   Decimal  @db.Decimal(12, 2)
+  disbursedAmount  Decimal  @db.Decimal(12, 2)
+  paymentMethod    String   @default("BANK_TRANSFER")
+  reference        String
+  disbursedById    String
+  remarks          String?
+  disbursedAt      DateTime @default(now())
+
+  advanceRequest AdvanceRequest @relation(fields: [advanceRequestId], references: [id], onDelete: Restrict)
+}
+
+model AdvanceInstallment {
+  id                String   @id @default(cuid())
+  advanceRequestId  String
+  installmentNumber Int
+  dueDate           DateTime @db.Date
+  scheduledAmount   Decimal  @db.Decimal(12, 2)
+  collectedAmount   Decimal  @default(0) @db.Decimal(12, 2)
+  remainingAmount   Decimal  @db.Decimal(12, 2)
+  status            String   @default("PENDING")
+  createdAt         DateTime @default(now())
+
+  advanceRequest AdvanceRequest               @relation(fields: [advanceRequestId], references: [id], onDelete: Restrict)
+  allocations    AdvanceRepaymentAllocation[]
+
+  @@unique([advanceRequestId, installmentNumber])
+  @@index([advanceRequestId, dueDate])
+}
+
+model AdvanceRepayment {
+  id                String                 @id @default(cuid())
+  advanceRequestId  String
+  installmentNumber Int
+  amount            Decimal                @db.Decimal(12, 2)
+  method            AdvanceRepaymentMethod
+  reference         String
+  evidenceNote      String?
+  payrollRunId      String?
+  recordedById      String
+  paidAt            DateTime               @default(now())
+  createdAt         DateTime               @default(now())
+
+  advanceRequest AdvanceRequest               @relation(fields: [advanceRequestId], references: [id], onDelete: Restrict)
+  allocations    AdvanceRepaymentAllocation[]
+  reversal       AdvanceRepaymentReversal?
+
+  @@unique([advanceRequestId, payrollRunId])
+  @@index([advanceRequestId, paidAt])
+}
+
+model AdvanceRepaymentAllocation {
+  id              String   @id @default(cuid())
+  repaymentId     String
+  installmentId   String
+  allocatedAmount Decimal  @db.Decimal(12, 2)
+  createdAt       DateTime @default(now())
+
+  repayment   AdvanceRepayment   @relation(fields: [repaymentId], references: [id], onDelete: Restrict)
+  installment AdvanceInstallment @relation(fields: [installmentId], references: [id], onDelete: Restrict)
+
+  @@unique([repaymentId, installmentId])
+  @@index([installmentId])
+}
+
+model AdvanceRepaymentReversal {
+  id             String   @id @default(cuid())
+  repaymentId    String   @unique
+  reversedAmount Decimal  @db.Decimal(12, 2)
+  reason         String
+  reference      String
+  reversedById   String
+  reversedAt     DateTime @default(now())
+
+  repayment AdvanceRepayment @relation(fields: [repaymentId], references: [id], onDelete: Restrict)
+}
+
+// ---------------------------------------------------------------------------
+// Payroll Management (Phase 3.1 / 3.3)
+// ---------------------------------------------------------------------------
+
+enum PayrollRunStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  FINALIZED
+  REJECTED
+  CANCELLED
+}
+
+enum PayrollPaymentStatus {
+  UNPAID
+  PARTIALLY_PAID
+  PAID
+}
+
+model SalaryStructure {
+  id            String   @id @default(cuid())
+  employeeId    String
+  version       Int      @default(1)
+  grossSalary   Decimal  @db.Decimal(12, 2)
+  pfApplicable  Boolean  @default(true)
+  esiApplicable Boolean  @default(true)
+  effectiveFrom DateTime @db.Date
+  isActive      Boolean  @default(true)
+  createdById   String
+  createdAt     DateTime @default(now())
+
+  @@unique([employeeId, version])
+  @@index([employeeId, isActive, effectiveFrom])
+}
+
+model PayrollConfig {
+  id            String   @id @default(cuid())
+  version       Int      @default(1)
+  basicPct      Decimal  @default(30) @db.Decimal(5, 2)
+  hraPct        Decimal  @default(30) @db.Decimal(5, 2)
+  daPct         Decimal  @default(30) @db.Decimal(5, 2)
+  conveyancePct Decimal  @default(10) @db.Decimal(5, 2)
+  pfBasisPct    Decimal  @default(70) @db.Decimal(5, 2)
+  empPfPct      Decimal  @default(12) @db.Decimal(5, 2)
+  emprEpsPct    Decimal  @default(8.33) @db.Decimal(5, 2)
+  emprEpfPct    Decimal  @default(3.67) @db.Decimal(5, 2)
+  empEsiPct     Decimal  @default(0.75) @db.Decimal(5, 2)
+  emprEsiPct    Decimal  @default(3.25) @db.Decimal(5, 2)
+  esiThreshold  Decimal  @default(21000) @db.Decimal(12, 2)
+  effectiveFrom DateTime @db.Date
+  isActive      Boolean  @default(true)
+  createdById   String
+  createdAt     DateTime @default(now())
+
+  @@index([isActive, effectiveFrom])
+}
+
+model PayrollEmployeeSnapshot {
+  id                   String   @id @default(cuid())
+  payrollRunId         String
+  employeeId           String
+  calendarDays         Int
+  scheduledWorkingDays Int
+  presentDays          Decimal  @db.Decimal(5, 2)
+  halfDays             Int      @default(0)
+  absences             Decimal  @db.Decimal(5, 2)
+  paidLeaveDays        Decimal  @db.Decimal(5, 2)
+  unpaidLeaveDays      Decimal  @db.Decimal(5, 2)
+  holidays             Int      @default(0)
+  weeklyOffs           Int      @default(0)
+  attendanceVersionRef    String?
+  otLopConversionSnapshot Json?
+  verified                Boolean  @default(false)
+  createdAt            DateTime @default(now())
+
+  payrollRun PayrollRun @relation(fields: [payrollRunId], references: [id], onDelete: Restrict)
+
+  @@unique([payrollRunId, employeeId])
+}
+
+model PayrollOvertimeConsumption {
+  id                String   @id @default(cuid())
+  payrollRunId      String
+  overtimeRequestId String   @unique
+  createdAt         DateTime @default(now())
+
+  payrollRun PayrollRun @relation(fields: [payrollRunId], references: [id], onDelete: Restrict)
+}
+
+model PayrollPayment {
+  id             String   @id @default(cuid())
+  payslipId      String
+  amount         Decimal  @db.Decimal(12, 2)
+  method         String   @default("BANK_TRANSFER")
+  reference      String
+  idempotencyKey String   @unique
+  paidById       String
+  paidAt         DateTime @default(now())
+
+  payslip   Payslip                  @relation(fields: [payslipId], references: [id], onDelete: Restrict)
+  reversals PayrollPaymentReversal[]
+}
+
+model PayrollPaymentReversal {
+  id             String   @id @default(cuid())
+  paymentId      String
+  amount         Decimal  @db.Decimal(12, 2)
+  reason         String
+  reference      String
+  idempotencyKey String   @unique
+  reversedById   String
+  reversedAt     DateTime @default(now())
+
+  payment PayrollPayment @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+
+  @@index([paymentId])
+}
+
+model PayslipVersion {
+  id           String    @id @default(cuid())
+  payslipId    String
+  version      Int
+  snapshotJson Json
+  reason       String
+  reference    String
+  status       String    @default("PENDING")
+  createdById  String
+  approvedById String?
+  isCurrent    Boolean   @default(false)
+  createdAt    DateTime  @default(now())
+  approvedAt   DateTime?
+
+  payslip Payslip @relation(fields: [payslipId], references: [id], onDelete: Restrict)
+
+  @@unique([payslipId, version])
+  @@index([payslipId, isCurrent])
+}
+
+model PayrollQuery {
+  id           String                @id @default(cuid())
+  employeeId   String
+  payrollRunId String?
+  category     String
+  description  String
+  status       String                @default("OPEN")
+  assignedHrId String?
+  createdAt    DateTime              @default(now())
+  updatedAt    DateTime              @updatedAt
+
+  messages PayrollQueryMessage[]
+
+  @@index([employeeId])
+  @@index([status])
+}
+
+model PayrollQueryMessage {
+  id             String   @id @default(cuid())
+  queryId        String
+  senderUserId   String
+  senderCategory String
+  message        String
+  createdAt      DateTime @default(now())
+
+  query PayrollQuery @relation(fields: [queryId], references: [id], onDelete: Cascade)
+
+  @@index([queryId])
+}
+
+model PayrollCalendar {
+  id                  String   @id @default(cuid())
+  month               Int
+  year                Int
+  attendanceCutoff    DateTime @db.Date
+  processingDate      DateTime @db.Date
+  approvalDeadline    DateTime @db.Date
+  expectedPaymentDate DateTime @db.Date
+  updatedById         String
+  updatedAt           DateTime @updatedAt
+
+  @@unique([month, year])
+}
+
+model PayrollAdjustment {
+  id          String   @id @default(cuid())
+  payslipId   String
+  amount      Decimal  @db.Decimal(12, 2)
+  reason      String
+  reference   String
+  createdById String
+  createdAt   DateTime @default(now())
+
+  payslip Payslip @relation(fields: [payslipId], references: [id], onDelete: Restrict)
+}
+
+
+// ============================================================
+// Biometric ADMS / TA Push Receiver Models
+// ============================================================
+
+enum BiometricSyncStatus {
+  RECEIVED
+  PARSED
+  PARTIAL
+  FAILED
+}
+
+enum BiometricPunchStatus {
+  PENDING
+  FORWARDED
+  FAILED
+  IGNORED
+}
+
+model BiometricDevice {
+  id              String              @id @default(cuid())
+  serialNumber    String              @unique
+  deviceName      String?
+  ipAddress       String?
+  firmwareVersion String?
+  pushVersion     String?
+  isActive        Boolean             @default(true)
+  lastSeenAt      DateTime?
+  lastSyncAt      DateTime?
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
+  punches         BiometricRawPunch[]
+  syncLogs        BiometricSyncLog[]
+  userMappings    BiometricUserMapping[]
+}
+
+model BiometricRawPunch {
+  id               String               @id @default(cuid())
+  deviceId         String
+  serialNumber     String
+  deviceUserPin    String
+  punchTime        DateTime
+  rawTimestamp     String
+  verifyMode       Int?
+  attState         Int?
+  workCode         String?
+  rawLine          String
+  idempotencyKey   String               @unique
+  processingStatus BiometricPunchStatus @default(PENDING)
+  processingError  String?
+  forwardedAt      DateTime?
+  createdAt        DateTime             @default(now())
+
+  device BiometricDevice @relation(fields: [deviceId], references: [id], onDelete: Restrict)
+
+  @@index([serialNumber, punchTime])
+  @@index([processingStatus])
+  @@index([deviceUserPin])
+}
+
+model BiometricSyncLog {
+  id             String              @id @default(cuid())
+  deviceId       String
+  serialNumber   String
+  endpoint       String
+  tableType      String?
+  totalRecords   Int                 @default(0)
+  insertedCount  Int                 @default(0)
+  duplicateCount Int                 @default(0)
+  malformedCount Int                 @default(0)
+  status         BiometricSyncStatus
+  errorMessage   String?
+  sourceIp       String?
+  createdAt      DateTime            @default(now())
+
+  device BiometricDevice @relation(fields: [deviceId], references: [id], onDelete: Restrict)
+
+  @@index([serialNumber, createdAt])
+}
+
+model BiometricUserMapping {
+  id            String   @id @default(cuid())
+  serialNumber  String
+  deviceUserPin String
+  employeeId    String
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  device BiometricDevice @relation(fields: [serialNumber], references: [serialNumber], onDelete: Restrict)
+
+  @@unique([serialNumber, deviceUserPin])
+  @@index([employeeId])
+}
+
+
+enum PayrollRecoveryAllocationStatus {
+  DRAFT
+  RESERVED
+  SETTLED
+  RELEASED
+}
+
+model PayrollRecoveryAllocation {
+  id               String                          @id @default(cuid())
+  payrollRunId     String
+  payslipId        String
+  advanceRequestId String
+  installmentId    String
+  recoveryType     String
+  allocatedAmount  Decimal                         @db.Decimal(12, 2)
+  reservedAmount   Decimal                         @default(0) @db.Decimal(12, 2)
+  settledAmount    Decimal                         @default(0) @db.Decimal(12, 2)
+  status           PayrollRecoveryAllocationStatus @default(DRAFT)
+  createdAt        DateTime                        @default(now())
+  updatedAt        DateTime                        @updatedAt
+
+  @@unique([payslipId, installmentId])
+  @@index([payrollRunId, status])
+  @@index([installmentId, status])
+}
+
+model SupervisorPpcAssignment {
+  id               String    @id @default(cuid())
+  supervisorUserId String
+  ppcUserId        String
+  effectiveFrom    DateTime  @default(now())
+  effectiveTo      DateTime?
+  isActive         Boolean   @default(true)
+  assignedById     String
+  createdAt        DateTime  @default(now())
+
+  @@index([supervisorUserId, isActive])
+  @@index([ppcUserId, isActive])
+}
+
+model PpcManagerAssignment {
+  id            String    @id @default(cuid())
+  ppcUserId     String
+  managerUserId String
+  effectiveFrom DateTime  @default(now())
+  effectiveTo   DateTime?
+  isActive      Boolean   @default(true)
+  assignedById  String
+  createdAt     DateTime  @default(now())
+
+  @@index([ppcUserId, isActive])
+  @@index([managerUserId, isActive])
+}
+
+model SupervisorReassignmentRequest {
+  id                    String    @id @default(cuid())
+  employeeId            String
+  fromSupervisorUserId  String?
+  toSupervisorUserId    String
+  initiatedByUserId     String
+  initiatorCategory     String
+  status                String
+  reason                String
+  managerApprovedById   String?
+  managerApprovedAt     DateTime?
+  hrApprovedById        String?
+  hrApprovedAt          DateTime?
+  executiveApprovedById String?
+  executiveApprovedAt   DateTime?
+  rejectedById          String?
+  rejectedAt            DateTime?
+  rejectionReason       String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  @@index([employeeId, status])
+  @@index([status])
+}
+
+model DesignationReportingRule {
+  id                  String   @id @default(cuid())
+  departmentId        String
+  childDesignationId  String
+  parentDesignationId String?
+  reportsToHr         Boolean  @default(false)
+  isActive            Boolean  @default(true)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  @@unique([departmentId, childDesignationId, parentDesignationId])
+  @@index([departmentId, childDesignationId, isActive])
+}
+
+model EmployeeReportingAssignment {
+  id                String    @id @default(cuid())
+  employeeId        String
+  managerEmployeeId String?
+  reportsToHr       Boolean   @default(false)
+  effectiveFrom     DateTime  @default(now())
+  effectiveTo       DateTime?
+  reason            String
+  assignedByUserId  String
+  isActive          Boolean   @default(true)
+  createdAt         DateTime  @default(now())
+
+  @@index([employeeId, isActive])
+  @@index([managerEmployeeId, isActive])
 }
