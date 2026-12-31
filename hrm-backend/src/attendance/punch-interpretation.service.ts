@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { computeIstInterval, parseTimeToMinutes } from '../common/ist-time.js';
 import type { ResolvedShiftContext } from './shift-resolution.service.js';
 
 export type InterpretedPunchKind =
@@ -30,13 +31,9 @@ export interface PunchInterpretationResult {
   punches: InterpretedPunchItem[];
 }
 
-function toMinutes(hhmm: string): number {
-  const [h, m] = hhmm.split(':').map(Number);
-  return (h || 0) * 60 + (m || 0);
-}
-
-function getRelativeMinutes(punch: Date, workDate: Date): number {
-  return Math.round((punch.getTime() - workDate.getTime()) / 60000);
+function getMinutesSinceIstMidnight(punch: Date, workDateStr: string): number {
+  const istStart = computeIstInterval(workDateStr, '00:00', '23:59').startAt;
+  return Math.round((punch.getTime() - istStart.getTime()) / 60000);
 }
 
 @Injectable()
@@ -44,6 +41,7 @@ export class PunchInterpretationService {
   interpretPunchesForShift(
     shiftContext: ResolvedShiftContext,
     rawPunches: Array<{ id: string; punchTimestamp: Date }>,
+    gracePeriodMinutes = 0,
   ): PunchInterpretationResult {
     if (shiftContext.status !== 'RESOLVED' || !shiftContext.shift || !shiftContext.workDate) {
       return {
@@ -89,8 +87,8 @@ export class PunchInterpretationService {
       (a, b) => a.punchTimestamp.getTime() - b.punchTimestamp.getTime(),
     );
 
-    const startMin = toMinutes(shiftContext.shift.startTime);
-    let endMin = toMinutes(shiftContext.shift.endTime);
+    const startMin = parseTimeToMinutes(shiftContext.shift.startTime);
+    let endMin = parseTimeToMinutes(shiftContext.shift.endTime);
     if (shiftContext.shift.isOvernight || endMin <= startMin) {
       endMin += 24 * 60;
     }
@@ -101,7 +99,7 @@ export class PunchInterpretationService {
     const interpreted: InterpretedPunchItem[] = [];
 
     for (const p of sorted) {
-      const relMin = getRelativeMinutes(p.punchTimestamp, shiftContext.workDate);
+      const relMin = getMinutesSinceIstMidnight(p.punchTimestamp, workDateStr);
       const prev = validPunches[validPunches.length - 1];
       if (prev && Math.abs(relMin - prev.relMin) <= 2) {
         duplicateOrUnexplainedPunches.push(p.punchTimestamp.toISOString());
@@ -125,10 +123,20 @@ export class PunchInterpretationService {
 
     if (first) {
       const firstFlags: string[] = [];
+      const safeGraceMin =
+        Number.isInteger(gracePeriodMinutes) && gracePeriodMinutes > 0
+          ? gracePeriodMinutes
+          : 0;
+      const scheduledStartMs = computeIstInterval(
+        workDateStr,
+        shiftContext.shift.startTime,
+        shiftContext.shift.endTime,
+      ).startAt.getTime();
+      const graceThresholdMs = scheduledStartMs + safeGraceMin * 60_000;
       if (first.relMin < startMin) {
         firstFlags.push('EARLY_CHECK_IN');
         flags.push('EARLY_CHECK_IN');
-      } else if (first.relMin > startMin) {
+      } else if (first.punchTimestamp.getTime() > graceThresholdMs) {
         firstFlags.push('LATE_CHECK_IN');
         flags.push('LATE_CHECK_IN');
       }
@@ -204,6 +212,80 @@ export class PunchInterpretationService {
       punches: interpreted.sort((a, b) =>
         a.originalTimestamp.localeCompare(b.originalTimestamp),
       ),
+    };
+  }
+
+  /**
+   * Explicit HR manual punch projection: never infers or converts CHECK_IN/CHECK_OUT
+   * from punch count or sequence. Uses the persisted explicit punchType authoritatively.
+   */
+  interpretExplicitManualPunches(
+    shiftContext: ResolvedShiftContext,
+    manualPunches: Array<{
+      id: string;
+      punchTime: Date;
+      punchType: 'CHECK_IN' | 'CHECK_OUT';
+    }>,
+  ): PunchInterpretationResult {
+    if (shiftContext.status !== 'RESOLVED' || !shiftContext.shift || !shiftContext.workDate) {
+      return {
+        status: 'UNRESOLVED_SHIFT',
+        workDate: null,
+        shiftCode: null,
+        checkInTimestamp: null,
+        checkOutTimestamp: null,
+        breakPunches: [],
+        duplicateOrUnexplainedPunches: [],
+        missingCheckIn: false,
+        missingCheckOut: false,
+        needsHrReview: true,
+        flags: ['UNRESOLVED_SHIFT'],
+        punches: manualPunches.map((p) => ({
+          punchId: p.id,
+          originalTimestamp: p.punchTime.toISOString(),
+          kind: p.punchType,
+          flags: ['UNRESOLVED_SHIFT'],
+        })),
+      };
+    }
+
+    const sorted = [...manualPunches].sort(
+      (a, b) => a.punchTime.getTime() - b.punchTime.getTime(),
+    );
+    const checkIns = sorted.filter((p) => p.punchType === 'CHECK_IN');
+    const checkOuts = sorted.filter((p) => p.punchType === 'CHECK_OUT');
+    const firstIn = checkIns[0] ?? null;
+    const lastOut = checkOuts.length > 0 ? checkOuts[checkOuts.length - 1] : null;
+
+    const flags: string[] = [];
+    if (!firstIn) flags.push('MISSING_CHECK_IN');
+    if (!lastOut) flags.push('MISSING_CHECK_OUT');
+    const hasConsecutive = checkIns.length > 1 || checkOuts.length > 1;
+    if (hasConsecutive) flags.push('HAS_DUPLICATE_OR_UNEXPLAINED_PUNCHES');
+
+    const extraPunches = [
+      ...checkIns.slice(1).map((p) => p.punchTime.toISOString()),
+      ...checkOuts.slice(0, -1).map((p) => p.punchTime.toISOString()),
+    ];
+
+    return {
+      status: 'INTERPRETED',
+      workDate: shiftContext.workDate.toISOString().slice(0, 10),
+      shiftCode: shiftContext.shift.code,
+      checkInTimestamp: firstIn ? firstIn.punchTime.toISOString() : null,
+      checkOutTimestamp: lastOut ? lastOut.punchTime.toISOString() : null,
+      breakPunches: [],
+      duplicateOrUnexplainedPunches: extraPunches,
+      missingCheckIn: !firstIn,
+      missingCheckOut: !lastOut,
+      needsHrReview: !firstIn || !lastOut || hasConsecutive,
+      flags,
+      punches: sorted.map((p) => ({
+        punchId: p.id,
+        originalTimestamp: p.punchTime.toISOString(),
+        kind: p.punchType,
+        flags: [],
+      })),
     };
   }
 }

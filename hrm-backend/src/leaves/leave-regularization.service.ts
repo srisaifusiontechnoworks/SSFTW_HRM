@@ -201,6 +201,118 @@ export class LeaveRegularizationService {
     });
   }
 
+  async resolvePendingAbsence(
+    id: string,
+    dto: { clDays: number; lopDays: number; remarks: string },
+    actorId: string,
+  ) {
+    const remarks = typeof dto.remarks === 'string' ? dto.remarks.trim() : '';
+    if (!remarks) {
+      throw new BadRequestException('Remarks are required to resolve an absence');
+    }
+    const clDays = Number(dto.clDays ?? 0);
+    const lopDays = Number(dto.lopDays ?? 0);
+    if (clDays < 0 || lopDays < 0 || clDays + lopDays <= 0) {
+      throw new BadRequestException(
+        'clDays and lopDays must be non-negative and sum to > 0',
+      );
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const absence = await tx.uninformedAbsence.findUnique({
+        where: { id },
+        include: { employee: { select: { id: true, userId: true } } },
+      });
+      if (!absence) {
+        throw new NotFoundException('Uninformed absence case not found');
+      }
+      if (absence.status !== 'PENDING') {
+        throw new ConflictException(
+          `Cannot resolve absence in ${absence.status} status`,
+        );
+      }
+      if (absence.employee.userId === actorId) {
+        throw new ForbiddenException(
+          'Cannot resolve your own uninformed absence',
+        );
+      }
+
+      if (typeof tx.$executeRaw === 'function') {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`uninformed-absence:${absence.employeeId}`}))`;
+      }
+
+      if (clDays > 0) {
+        const year = absence.startDate.getUTCFullYear();
+        const month = absence.startDate.getUTCMonth() + 1;
+        await this.balanceService.recordLedgerEntry(tx, {
+          employeeId: absence.employeeId,
+          year,
+          month,
+          transactionType: 'REGULARIZATION',
+          quantity: -clDays,
+          effectiveDate: absence.startDate,
+          referenceType: 'UNINFORMED_ABSENCE',
+          referenceId: absence.id,
+          idempotencyKey: `REGULARIZATION:${absence.id}`,
+          remarks,
+          createdById: actorId,
+        });
+      }
+
+      await tx.uninformedAbsenceDay.upsert({
+        where: {
+          uninformedAbsenceId_date: {
+            uninformedAbsenceId: absence.id,
+            date: absence.startDate,
+          },
+        },
+        update: { clDays, lopDays },
+        create: {
+          uninformedAbsenceId: absence.id,
+          date: absence.startDate,
+          clDays,
+          lopDays,
+        },
+      });
+
+      const decision =
+        clDays > 0 && lopDays === 0 ? 'REGULARIZE_CL' : 'MARK_LOP';
+
+      const updated = await tx.uninformedAbsence.update({
+        where: { id: absence.id },
+        data: {
+          status: 'RESOLVED',
+          decision,
+          clDays,
+          lopDays,
+          decidedById: actorId,
+          decidedAt: new Date(),
+          remarks,
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          userId: actorId,
+          action: 'UNINFORMED_ABSENCE_RESOLVED',
+          resource: 'UninformedAbsence',
+          targetId: absence.id,
+          metadata: {
+            employeeId: absence.employeeId,
+            previousStatus: 'PENDING',
+            newStatus: 'RESOLVED',
+            decision,
+            clDays,
+            lopDays,
+            remarks,
+          },
+        },
+      });
+
+      return updated;
+    });
+  }
+
   async listUnauthorizedAbsences(user: AuthenticatedUser, employeeId?: string) {
     if (user.category !== 'HR' && !isTopExecutive(user)) {
       throw new ForbiddenException(
@@ -208,7 +320,10 @@ export class LeaveRegularizationService {
       );
     }
     return this.prisma.uninformedAbsence.findMany({
-      where: employeeId ? { employeeId } : undefined,
+      where: {
+        ...(employeeId ? { employeeId } : {}),
+        ...(user.category === 'HR' ? { employee: { assignedHrId: user.id } } : {}),
+      },
       include: {
         employee: {
           select: {

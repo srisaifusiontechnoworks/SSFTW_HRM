@@ -109,6 +109,7 @@ export class EmployeesController {
         lastName: { type: 'string' },
         phone: { type: 'string', nullable: true },
         email: { type: 'string', nullable: true },
+        assignedHrId: { type: 'string', nullable: true },
       },
     },
   })
@@ -155,6 +156,7 @@ export class EmployeesController {
         baseSalary: { type: 'number' },
         phone: { type: 'string', nullable: true },
         email: { type: 'string', nullable: true },
+        assignedHrId: { type: 'string', nullable: true },
       },
     },
   })
@@ -164,8 +166,12 @@ export class EmployeesController {
   @ApiResponse({ status: 403, description: 'Insufficient permissions' })
   @ApiResponse({ status: 404, description: 'Employee, department, or designation not found' })
   @ApiResponse({ status: 409, description: 'Duplicate email' })
-  update(@Param('id') id: string, @Body() body: UpdateEmployeeDto) {
-    return this.employeesService.update(id, body);
+  update(
+    @Param('id') id: string,
+    @Body() body: UpdateEmployeeDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.employeesService.update(id, body, user);
   }
 
   @Post()
@@ -235,8 +241,24 @@ export class EmployeesController {
   updateStatus(
     @Param('id') id: string,
     @Body() body: UpdateEmployeeStatusDto,
+    @CurrentUser() user: AuthenticatedUser,
   ) {
-    return this.employeesService.updateStatus(id, body);
+    return this.employeesService.updateStatus(id, body, user);
+  }
+
+  @Delete(':id')
+  @Permissions('employee:manage')
+  @ApiOperation({ summary: 'Archive (soft-delete) employee (CEO only)' })
+  @ApiParam({ name: 'id', type: 'string' })
+  @ApiResponse({ status: 200, description: 'Employee archived' })
+  @ApiResponse({ status: 403, description: 'Only CEO can archive employees' })
+  @ApiResponse({ status: 404, description: 'Employee not found' })
+  archive(
+    @Param('id') id: string,
+    @Body() body: { reason?: string },
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.employeesService.archive(id, body?.reason ?? '', user);
   }
 
   @Get('me/guardians')

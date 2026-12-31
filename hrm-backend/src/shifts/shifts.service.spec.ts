@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException } from '@nestjs/common';
 import { describe, expect, it, vi } from 'vitest';
 import {
   ShiftChangeStatus,
@@ -386,5 +386,201 @@ describe('ShiftsService', () => {
     await expect(
       svc.assignEmployeeShift(ppcUser, { employeeId: 'emp-out', shiftId: 'sh-1', effectiveFrom: '2026-12-28' }),
     ).resolves.toMatchObject({ id: 'asg-ok' });
+  });
+
+  it('Correction 4: enforces 409 confirmation when active current/future assignments exist, counts distinct employees, preserves assignments, and allows confirmed deactivation', async () => {
+    const ppcUser = { id: 'u-ppc', category: UserCategory.PPC } as any;
+    const supUser = { id: 'u-sup', category: UserCategory.SUPERVISOR } as any;
+    const shiftRow = { id: 'sh-a', code: 'SH-A', name: 'Shift A', isActive: true };
+
+    const updateShiftMock = vi.fn().mockResolvedValue({ ...shiftRow, isActive: false });
+    const logAuditMock = vi.fn().mockResolvedValue({});
+    const assignUpdateManyMock = vi.fn();
+
+    // Case 1: zero current/future assignments -> succeeds without confirmation
+    const findAssignmentsZero = vi.fn().mockResolvedValue([]);
+    const svcZero = new ShiftsService({
+      shiftDefinition: { findUnique: vi.fn().mockResolvedValue(shiftRow) },
+      $transaction: vi.fn(async (cb: (tx: unknown) => Promise<unknown>) =>
+        cb({
+          shiftAssignmentRecord: { findMany: findAssignmentsZero, updateMany: assignUpdateManyMock },
+          shiftDefinition: { updateMany: vi.fn(), update: updateShiftMock },
+          shiftAuditLog: { create: logAuditMock },
+        }),
+      ),
+    } as any);
+
+    const resZero = await svcZero.updateShift(ppcUser, 'sh-a', { isActive: false });
+    expect(resZero.isActive).toBe(false);
+    expect(updateShiftMock).toHaveBeenCalledTimes(1);
+    expect(logAuditMock).toHaveBeenCalledTimes(1);
+    expect(assignUpdateManyMock).not.toHaveBeenCalled();
+
+    // Case 2: 2 assignment rows for emp-1 (1 current, 1 future) + 1 current for emp-2 => 2 distinct employees, 2 current, 1 future
+    updateShiftMock.mockClear();
+    logAuditMock.mockClear();
+    const todayIso = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Kolkata',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date());
+    const futureDate = new Date(Date.now() + 5 * 86400000);
+    const affectedRows = [
+      { employeeId: 'emp-1', effectiveFrom: new Date(`${todayIso}T00:00:00.000Z`) },
+      { employeeId: 'emp-1', effectiveFrom: futureDate },
+      { employeeId: 'emp-2', effectiveFrom: new Date(`${todayIso}T00:00:00.000Z`) },
+    ];
+    const svcBlocked = new ShiftsService({
+      shiftDefinition: { findUnique: vi.fn().mockResolvedValue(shiftRow) },
+      $transaction: vi.fn(async (cb: (tx: unknown) => Promise<unknown>) =>
+        cb({
+          shiftAssignmentRecord: { findMany: vi.fn().mockResolvedValue(affectedRows) },
+          shiftDefinition: { updateMany: vi.fn(), update: updateShiftMock },
+          shiftAuditLog: { create: logAuditMock },
+        }),
+      ),
+    } as any);
+
+    // Unauthorized role blocked even with confirmDeactivation: true
+    await expect(
+      svcBlocked.updateShift(supUser, 'sh-a', { isActive: false, confirmDeactivation: true }),
+    ).rejects.toThrow(ForbiddenException);
+
+    // Unconfirmed -> 409 Conflict with structured payload, no DB update or audit log
+    try {
+      await svcBlocked.updateShift(ppcUser, 'sh-a', { isActive: false });
+      expect.unreachable('Expected ConflictException');
+    } catch (err) {
+      expect(err).toBeInstanceOf(ConflictException);
+      const resp = (err as ConflictException).getResponse() as Record<string, unknown>;
+      expect(resp.code).toBe('SHIFT_DEACTIVATION_CONFIRMATION_REQUIRED');
+      expect(resp.shiftId).toBe('sh-a');
+      expect(resp.shiftCode).toBe('SH-A');
+      expect(resp.affectedEmployeeCount).toBe(2);
+      expect(resp.currentCount).toBe(2);
+      expect(resp.futureCount).toBe(1);
+    }
+    expect(updateShiftMock).not.toHaveBeenCalled();
+    expect(logAuditMock).not.toHaveBeenCalled();
+
+    // Confirmed -> succeeds and logs SHIFT_UPDATED without altering assignments
+    const resConfirmed = await svcBlocked.updateShift(ppcUser, 'sh-a', {
+      isActive: false,
+      confirmDeactivation: true,
+    });
+    expect(resConfirmed.isActive).toBe(false);
+    expect(updateShiftMock).toHaveBeenCalledTimes(1);
+    expect(logAuditMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ action: 'SHIFT_UPDATED' }),
+      }),
+    );
+  });
+
+  it('Correction 4: keeps employees on deactivated shifts AVAILABLE for reassignment by PPC and authorized Supervisors while blocking deactivated target shifts', async () => {
+    const ppcUser = { id: 'u-ppc', category: UserCategory.PPC } as any;
+    const supUser = {
+      id: 'u-sup',
+      category: UserCategory.SUPERVISOR,
+      departmentScopeIds: ['dept-1'],
+    } as any;
+
+    const inactiveShiftA = {
+      id: 'sh-a',
+      code: 'SH-A',
+      name: 'Deactivated A',
+      startTime: '09:00',
+      endTime: '18:00',
+      isOvernight: false,
+      isActive: false,
+    };
+    const activeShiftB = {
+      id: 'sh-b',
+      code: 'SH-B',
+      name: 'Active B',
+      startTime: '09:00',
+      endTime: '18:00',
+      isOvernight: false,
+      isActive: true,
+    };
+
+    const existingOldAsg = {
+      id: 'asg-old',
+      employeeId: 'emp-1',
+      shiftId: 'sh-a',
+      effectiveFrom: new Date('2026-12-01T00:00:00.000Z'),
+      effectiveTo: null,
+      isActive: true,
+      assignedByRole: 'PPC',
+      shift: inactiveShiftA,
+    };
+
+    const updateAsgMock = vi.fn().mockResolvedValue({ ...existingOldAsg, isActive: false });
+    const createAsgMock = vi.fn().mockResolvedValue({ id: 'asg-new', shiftId: 'sh-b', shift: activeShiftB });
+
+    const prismaMock = {
+      employee: {
+        findMany: vi.fn().mockResolvedValue([
+          {
+            id: 'emp-1',
+            employeeCode: 'EMP-1',
+            firstName: 'Asha',
+            lastName: 'Rao',
+            departmentId: 'dept-1',
+            department: { id: 'dept-1', name: 'Prod', code: 'PRD' },
+          },
+        ]),
+        findUnique: vi.fn().mockResolvedValue({ id: 'emp-1', departmentId: 'dept-1' }),
+      },
+      shiftDefinition: {
+        findUnique: vi.fn().mockImplementation(async ({ where }: { where: { id: string } }) =>
+          where.id === 'sh-a' ? inactiveShiftA : activeShiftB,
+        ),
+      },
+      shiftAssignmentRecord: {
+        findMany: vi.fn().mockResolvedValue([existingOldAsg]),
+        findFirst: vi.fn().mockResolvedValue(existingOldAsg),
+        count: vi.fn().mockResolvedValue(0),
+      },
+      shiftAuditLog: { findMany: vi.fn().mockResolvedValue([]) },
+      $transaction: vi.fn(async (cb: (tx: unknown) => Promise<unknown>) =>
+        cb({
+          shiftAssignmentRecord: { update: updateAsgMock, create: createAsgMock },
+          shiftMissingAssignmentAlert: { deleteMany: vi.fn() },
+          shiftAuditLog: { create: vi.fn() },
+        }),
+      ),
+    } as any;
+
+    const svc = new ShiftsService(prismaMock);
+
+    // Employee on deactivated Shift A must be AVAILABLE for active Shift B
+    const selectable = await svc.listAssignableEmployees(ppcUser, {
+      shiftId: 'sh-b',
+      effectiveFrom: '2026-12-28',
+    });
+    expect(selectable[0]).toMatchObject({ id: 'emp-1', eligibilityStatus: 'AVAILABLE' });
+
+    // Deactivated Shift A cannot be selected as target
+    await expect(
+      svc.assignEmployeeShift(ppcUser, {
+        employeeId: 'emp-1',
+        shiftId: 'sh-a',
+        effectiveFrom: '2026-12-28',
+      }),
+    ).rejects.toThrow(BadRequestException);
+
+    // Authorized Supervisor can assign emp-1 to active Shift B (since old assignment is on inactive Shift A)
+    const supAssigned = await svc.assignEmployeeShift(supUser, {
+      employeeId: 'emp-1',
+      shiftId: 'sh-b',
+      effectiveFrom: '2026-12-28',
+    });
+    expect(supAssigned).toMatchObject({ id: 'asg-new', shiftId: 'sh-b' });
+    expect(updateAsgMock).toHaveBeenCalledWith({
+      where: { id: 'asg-old' },
+      data: { isActive: false },
+    });
   });
 });

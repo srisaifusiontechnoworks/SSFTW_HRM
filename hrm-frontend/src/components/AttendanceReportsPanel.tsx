@@ -443,7 +443,9 @@ export function AttendanceReportsPanel() {
                               ? 'HD'
                               : days[d] === 'ON_LEAVE'
                                 ? 'L'
-                                : '-'}
+                                : days[d] === 'CANCELLED'
+                                  ? 'C'
+                                  : '-'}
                       </td>
                     ))}
                   </tr>

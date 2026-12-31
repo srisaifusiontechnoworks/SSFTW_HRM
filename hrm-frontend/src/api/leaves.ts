@@ -316,6 +316,11 @@ export const leavesApi = {
       params: employeeId ? { employeeId } : undefined,
     }),
 
+  resolveUninformedAbsence: (
+    id: string,
+    payload: { clDays: number; lopDays: number; remarks: string },
+  ) => apiClient.post(`/leaves/uninformed-absences/${id}/resolve`, payload),
+
   getEmployeeTransactions: (employeeId: string, page = 1, limit = 20) =>
     apiClient.get<{
       items: LeaveLedgerRecord[];

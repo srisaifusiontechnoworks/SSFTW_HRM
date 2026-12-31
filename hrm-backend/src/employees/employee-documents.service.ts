@@ -3,13 +3,16 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
+import { Readable } from 'node:stream';
 import { DocumentCategory, UserCategory } from '../generated/prisma/client.js';
 import type { AuthenticatedUser } from '../auth/auth.types.js';
+import { BinaryStorageService } from '../common/binary-storage.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 
 export interface UploadedDocumentFile {
@@ -30,7 +33,10 @@ const ALLOWED_EXTENSIONS = new Set(['.pdf', '.jpg', '.jpeg', '.png']);
 
 @Injectable()
 export class EmployeeDocumentsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly binaryStorage?: BinaryStorageService,
+  ) {}
 
   private getStorageDir(): string {
     const configured = process.env.DOCUMENT_STORAGE_PATH?.trim();
@@ -221,11 +227,14 @@ export class EmployeeDocumentsService {
       .update(file.buffer)
       .digest('hex');
     const storageKey = `${crypto.randomUUID()}${detected.ext}`;
-    const storageDir = this.getStorageDir();
-    const targetPath = this.resolveSafePath(storageKey);
+    let targetPath: string | null = null;
 
-    await fsp.mkdir(storageDir, { recursive: true });
-    await fsp.writeFile(targetPath, file.buffer);
+    if (!this.binaryStorage) {
+      const storageDir = this.getStorageDir();
+      targetPath = this.resolveSafePath(storageKey);
+      await fsp.mkdir(storageDir, { recursive: true });
+      await fsp.writeFile(targetPath, file.buffer);
+    }
 
     try {
       return await this.prisma.$transaction(async (tx) => {
@@ -257,6 +266,17 @@ export class EmployeeDocumentsService {
           },
         });
 
+        if (this.binaryStorage) {
+          await this.binaryStorage.storeOwnedBinary(tx, {
+            ownerModule: 'EMPLOYEE_DOCUMENT',
+            ownerRecordId: created.id,
+            purpose: category,
+            buffer: file.buffer,
+            mimeType: detected.mimeType,
+            encrypt: true,
+          });
+        }
+
         await tx.auditLog.create({
           data: {
             userId: actor?.id ?? null,
@@ -274,7 +294,9 @@ export class EmployeeDocumentsService {
         return created;
       });
     } catch (error) {
-      await fsp.unlink(targetPath).catch(() => undefined);
+      if (targetPath) {
+        await fsp.unlink(targetPath).catch(() => undefined);
+      }
       throw error;
     }
   }
@@ -303,11 +325,20 @@ export class EmployeeDocumentsService {
       throw new NotFoundException('Document not found for this employee');
     }
 
-    const filePath = this.resolveSafePath(doc.storageKey);
-    try {
-      await fsp.access(filePath, fs.constants.R_OK);
-    } catch {
-      throw new NotFoundException('Document file is missing from storage');
+    const binary = this.binaryStorage
+      ? await this.binaryStorage.readOwnedBinary({
+          ownerModule: 'EMPLOYEE_DOCUMENT',
+          ownerRecordId: doc.id,
+        })
+      : null;
+
+    if (!binary) {
+      const filePath = this.resolveSafePath(doc.storageKey);
+      try {
+        await fsp.access(filePath, fs.constants.R_OK);
+      } catch {
+        throw new NotFoundException('Document file is missing from storage');
+      }
     }
 
     await this.prisma.auditLog.create({
@@ -328,7 +359,9 @@ export class EmployeeDocumentsService {
     });
 
     return {
-      stream: fs.createReadStream(filePath),
+      stream: binary
+        ? Readable.from(binary.buffer)
+        : fs.createReadStream(this.resolveSafePath(doc.storageKey)),
       mimeType: doc.mimeType,
       title: doc.title,
       ext: path.extname(doc.storageKey),

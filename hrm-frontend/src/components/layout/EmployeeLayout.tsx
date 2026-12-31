@@ -7,15 +7,14 @@ import {
   FileText,
   Inbox,
   LayoutDashboard,
-  LogOut,
-  Menu,
   Settings,
   Timer,
   User,
-  X,
 } from 'lucide-react';
-import { Link, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { Navigate, Outlet } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
+import { Sidebar } from './Sidebar';
+import { Topbar } from './Topbar';
 
 const EMPLOYEE_NAV = [
   { label: 'Dashboard', path: '/employee/dashboard', icon: LayoutDashboard },
@@ -25,16 +24,15 @@ const EMPLOYEE_NAV = [
   { label: 'My Shifts', path: '/employee/shifts', icon: Clock },
   { label: 'My Overtime', path: '/employee/overtime', icon: Timer },
   { label: 'My Advance', path: '/employee/advance', icon: Banknote },
+  { label: 'My Payslips', path: '/employee/payroll', icon: FileText },
   { label: 'My Requests', path: '/employee/requests', icon: Inbox },
   { label: 'My Documents', path: '/employee/documents', icon: FileText },
   { label: 'Account Settings', path: '/employee/settings', icon: Settings },
 ] as const;
 
 export function EmployeeLayout() {
-  const { user, isLoading, logout } = useAuth();
-  const location = useLocation();
-  const navigate = useNavigate();
-  const [mobileOpen, setMobileOpen] = useState(false);
+  const { user, isLoading } = useAuth();
+  const [sidebarOpen, setSidebarOpen] = useState(false);
 
   if (isLoading) {
     return (
@@ -52,103 +50,17 @@ export function EmployeeLayout() {
     return <Navigate to="/" replace />;
   }
 
-  const handleLogout = async () => {
-    await logout();
-    navigate('/login', { replace: true });
-  };
-
-  const sidebarContent = (
-    <div className="flex h-full flex-col bg-zinc-900 text-zinc-100">
-      <div className="flex items-center justify-between border-b border-zinc-800 px-5 py-4">
-        <div>
-          <div className="text-sm font-bold tracking-wide text-white">
-            SSFTW HRM
-          </div>
-          <div className="text-[11px] text-zinc-400">Employee Portal</div>
-        </div>
-        <button
-          type="button"
-          onClick={() => setMobileOpen(false)}
-          className="rounded p-1 text-zinc-400 hover:bg-zinc-800 md:hidden"
-        >
-          <X className="h-4 w-4" />
-        </button>
-      </div>
-
-      <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-4">
-        {EMPLOYEE_NAV.map((item) => {
-          const Icon = item.icon;
-          const active = location.pathname === item.path;
-          return (
-            <Link
-              key={item.path}
-              to={item.path}
-              onClick={() => setMobileOpen(false)}
-              className={`flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors ${
-                active
-                  ? 'bg-blue-600 text-white'
-                  : 'text-zinc-300 hover:bg-zinc-800 hover:text-white'
-              }`}
-            >
-              <Icon className="h-4 w-4 shrink-0" />
-              <span>{item.label}</span>
-            </Link>
-          );
-        })}
-      </nav>
-
-      <div className="border-t border-zinc-800 p-3">
-        <div className="mb-2 px-3 py-1">
-          <div className="truncate text-xs font-medium text-white">
-            {user.username}
-          </div>
-          <div className="text-[11px] text-zinc-400">EMPLOYEE</div>
-        </div>
-        <button
-          type="button"
-          onClick={handleLogout}
-          className="flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm font-medium text-zinc-300 hover:bg-zinc-800 hover:text-white"
-        >
-          <LogOut className="h-4 w-4 shrink-0" />
-          <span>Logout</span>
-        </button>
-      </div>
-    </div>
-  );
-
   return (
-    <div className="flex min-h-screen bg-zinc-50">
-      <aside className="hidden w-64 shrink-0 md:block">{sidebarContent}</aside>
-
-      {mobileOpen && (
-        <div className="fixed inset-0 z-50 flex md:hidden">
-          <div className="w-64">{sidebarContent}</div>
-          <div
-            className="flex-1 bg-black/40"
-            onClick={() => setMobileOpen(false)}
-          />
-        </div>
-      )}
-
+    <div className="flex min-h-screen bg-zinc-50 text-zinc-900">
+      <Sidebar
+        open={sidebarOpen}
+        onClose={() => setSidebarOpen(false)}
+        items={EMPLOYEE_NAV}
+        subtitle="Employee Portal"
+      />
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex items-center justify-between border-b border-zinc-200 bg-white px-4 py-3 md:px-6">
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={() => setMobileOpen(true)}
-              className="rounded p-1.5 text-zinc-600 hover:bg-zinc-100 md:hidden"
-            >
-              <Menu className="h-5 w-5" />
-            </button>
-            <h1 className="text-sm font-semibold text-zinc-900">
-              {EMPLOYEE_NAV.find((n) => n.path === location.pathname)?.label ??
-                'Employee Portal'}
-            </h1>
-          </div>
-          <div className="text-xs text-zinc-500">{user.username}</div>
-        </header>
-
-        <main className="flex-1 p-4 md:p-6">
+        <Topbar onMenuClick={() => setSidebarOpen(true)} />
+        <main className="flex-1 p-4 sm:p-6">
           <Outlet />
         </main>
       </div>

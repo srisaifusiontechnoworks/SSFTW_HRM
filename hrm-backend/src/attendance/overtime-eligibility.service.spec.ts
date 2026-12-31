@@ -40,6 +40,7 @@ describe('OvertimeEligibilityService (Step E)', () => {
     actualCheckOut: '2026-12-24T19:30:00.000Z',
     scheduledDurationMinutes: 540,
     configuredBreakMinutes: 45,
+    gracePeriodMinutes: 15,
     actualBreakMinutes: null,
     grossElapsedMinutes: 630,
     actualWorkingMinutes: 630,

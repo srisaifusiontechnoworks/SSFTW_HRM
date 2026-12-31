@@ -7,6 +7,7 @@ import {
   Optional,
 } from '@nestjs/common';
 import type { AuthenticatedUser } from '../auth/auth.types.js';
+import { parseIstDateTime } from '../common/ist-time.js';
 import {
   AttendanceStatus,
   type Prisma,
@@ -21,6 +22,8 @@ import {
   AttendanceIngestionService,
   normalizeUtcDate,
 } from './attendance-ingestion.service.js';
+import { AttendanceCalculationService } from './attendance-calculation.service.js';
+import { ShiftResolutionService } from './shift-resolution.service.js';
 
 export interface ListAttendanceQueryDto {
   page?: string | number;
@@ -71,6 +74,8 @@ export class AttendanceService {
     private readonly prisma: PrismaService,
     private readonly ingestionService: AttendanceIngestionService,
     @Optional() private readonly leavesService?: LeavesService,
+    @Optional() private readonly shiftResolutionService?: ShiftResolutionService,
+    @Optional() private readonly attendanceCalculationService?: AttendanceCalculationService,
   ) {}
 
   private getSupervisorScope(actor?: AuthenticatedUser): string[] | null {
@@ -248,8 +253,31 @@ export class AttendanceService {
       this.prisma.attendance.count({ where }),
     ]);
 
+    const enrichedData =
+      this.shiftResolutionService && this.attendanceCalculationService
+        ? await Promise.all(
+            data.map(async (rec) => {
+              const lateInfo =
+                await this.attendanceCalculationService!.computeDisplayLateForRecord(
+                  this.shiftResolutionService!,
+                  rec.employeeId,
+                  rec.checkIn,
+                  rec.status,
+                  rec.notes ?? null,
+                );
+              return {
+                ...rec,
+                shiftCode: lateInfo.shiftCode,
+                shiftName: lateInfo.shiftName,
+                scheduledStart: lateInfo.scheduledStart,
+                lateCheckInMinutes: lateInfo.lateCheckInMinutes,
+              };
+            }),
+          )
+        : data;
+
     return {
-      data,
+      data: enrichedData,
       meta: {
         total,
         page,
@@ -401,6 +429,7 @@ export class AttendanceService {
       LATE: 0,
       HALF_DAY: 0,
       ON_LEAVE: 0,
+      CANCELLED: 0,
     };
 
     const deptMap = new Map<
@@ -423,6 +452,7 @@ export class AttendanceService {
           LATE: 0,
           HALF_DAY: 0,
           ON_LEAVE: 0,
+          CANCELLED: 0,
         });
       }
       const entry = deptMap.get(deptName)!;
@@ -458,45 +488,135 @@ export class AttendanceService {
     );
   }
 
-  async checkIn(_dto: PunchDto, _actor?: AuthenticatedUser) {
-    this.assertSelfAttendanceOnly();
+  private async recordHrManualPunch(
+    punchType: PunchType,
+    dto: PunchDto,
+    actor?: AuthenticatedUser,
+  ) {
+    if (!actor || actor.category !== UserCategory.HR) {
+      this.assertSelfAttendanceOnly();
+    }
+    if (!dto?.employeeId || !dto.employeeId.trim()) {
+      throw new BadRequestException('employeeId is required');
+    }
+
+    const punchTime = dto.punchTime ? new Date(dto.punchTime) : new Date();
+    if (Number.isNaN(punchTime.getTime())) {
+      throw new BadRequestException('Invalid punchTime timestamp');
+    }
+
+    const notes = dto.notes?.trim() || undefined;
+    const result = await this.ingestionService.ingestRawPunch(
+      {
+        employeeId: dto.employeeId.trim(),
+        punchTimestamp: punchTime,
+        punchType,
+        source: PunchSource.MANUAL,
+        notes,
+        actorUserId: actor.id,
+      },
+      actor,
+    );
+
+    if (this.prisma.auditLog?.create) {
+      await this.prisma.auditLog.create({
+        data: {
+          userId: actor.id,
+          action: 'HR_MANUAL_PUNCH',
+          resource: 'attendance_punch',
+          targetId: result.punch.id,
+          metadata: {
+            employeeId: dto.employeeId.trim(),
+            punchType,
+            punchTime: punchTime.toISOString(),
+            source: PunchSource.MANUAL,
+            exception: result.exception,
+            notes: notes ?? null,
+          },
+        },
+      });
+    }
+
+    return result;
   }
 
-  async checkOut(_dto: PunchDto, _actor?: AuthenticatedUser) {
-    this.assertSelfAttendanceOnly();
+  async checkIn(dto: PunchDto, actor?: AuthenticatedUser) {
+    return this.recordHrManualPunch(PunchType.CHECK_IN, dto, actor);
+  }
+
+  async checkOut(dto: PunchDto, actor?: AuthenticatedUser) {
+    return this.recordHrManualPunch(PunchType.CHECK_OUT, dto, actor);
   }
 
   async selfCheckIn(userId: string) {
     const employee = await this.prisma.employee.findUnique({
       where: { userId },
-      select: { id: true },
+      select: { id: true, departmentId: true, user: { select: { status: true } } },
     });
     if (!employee) {
       throw new NotFoundException('Employee profile not found');
     }
-    return this.ingestionService.ingestPunch({
+    if (employee.user && employee.user.status !== UserStatus.ACTIVE) {
+      throw new ForbiddenException(
+        'Cannot record attendance for an INACTIVE or SUSPENDED employee',
+      );
+    }
+
+    const now = new Date();
+    const dateOnly = normalizeUtcDate(now);
+    const existing = await this.prisma.attendance.findUnique({
+      where: { employeeId_date: { employeeId: employee.id, date: dateOnly } },
+    });
+    if (existing?.checkIn && (process.env.NODE_ENV === 'production' || !existing.checkOut)) {
+      throw new ConflictException('Employee has already checked in for this date');
+    }
+
+    return this.ingestionService.ingestRawPunch({
       employeeId: employee.id,
-      punchTime: new Date(),
+      punchTimestamp: now,
       punchType: PunchType.CHECK_IN,
       source: PunchSource.MANUAL,
       notes: this.formatTestNotes(),
+      actorUserId: userId,
     });
   }
 
   async selfCheckOut(userId: string) {
     const employee = await this.prisma.employee.findUnique({
       where: { userId },
-      select: { id: true },
+      select: { id: true, departmentId: true, user: { select: { status: true } } },
     });
     if (!employee) {
       throw new NotFoundException('Employee profile not found');
     }
-    return this.ingestionService.ingestPunch({
+    if (employee.user && employee.user.status !== UserStatus.ACTIVE) {
+      throw new ForbiddenException(
+        'Cannot record attendance for an INACTIVE or SUSPENDED employee',
+      );
+    }
+
+    const now = new Date();
+    const dateOnly = normalizeUtcDate(now);
+    const existing = await this.prisma.attendance.findUnique({
+      where: { employeeId_date: { employeeId: employee.id, date: dateOnly } },
+    });
+    if (
+      !existing ||
+      !existing.checkIn ||
+      (process.env.NODE_ENV !== 'production' && existing.checkOut)
+    ) {
+      throw new BadRequestException(
+        'Cannot check out without a valid check-in for this date',
+      );
+    }
+
+    return this.ingestionService.ingestRawPunch({
       employeeId: employee.id,
-      punchTime: new Date(),
+      punchTimestamp: now,
       punchType: PunchType.CHECK_OUT,
       source: PunchSource.MANUAL,
       notes: this.formatTestNotes(),
+      actorUserId: userId,
     });
   }
 
@@ -653,7 +773,15 @@ export class AttendanceService {
       }
 
       const [employeeCode, punchTimeStr, punchTypeStr] = cols;
-      const punchTime = new Date(punchTimeStr);
+      let punchTime: Date;
+      const naiveMatch = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})(?::\d{2})?$/.exec(
+        punchTimeStr,
+      );
+      if (naiveMatch) {
+        punchTime = parseIstDateTime(naiveMatch[1], naiveMatch[2]);
+      } else {
+        punchTime = new Date(punchTimeStr);
+      }
       if (Number.isNaN(punchTime.getTime())) {
         failed += 1;
         errors.push({ row: rowNum, message: 'Invalid punchTime' });

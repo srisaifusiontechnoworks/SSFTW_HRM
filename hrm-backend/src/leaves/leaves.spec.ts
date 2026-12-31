@@ -1034,12 +1034,19 @@ describe('Leave Management', () => {
         { startWorkflow: vi.fn(), actOnCurrentStep: vi.fn() } as never,
       );
 
+      const futureSunday = new Date();
+      futureSunday.setUTCDate(futureSunday.getUTCDate() + 1);
+      while (futureSunday.getUTCDay() !== 0) {
+        futureSunday.setUTCDate(futureSunday.getUTCDate() + 1);
+      }
+      const sundayStr = futureSunday.toISOString().slice(0, 10);
+
       await expect(
         service.applyLeave(
           { userId: 'user-1', category: 'EMPLOYEE', permissions: [] } as any,
           {
-            startDate: '2026-12-27',
-            endDate: '2026-12-27',
+            startDate: sundayStr,
+            endDate: sundayStr,
             reason: 'Sunday test',
           } as any,
         ),

@@ -5,7 +5,8 @@ export type AttendanceStatus =
   | 'ABSENT'
   | 'LATE'
   | 'HALF_DAY'
-  | 'ON_LEAVE';
+  | 'ON_LEAVE'
+  | 'CANCELLED';
 
 export type PunchType = 'CHECK_IN' | 'CHECK_OUT';
 export type PunchSource = 'MANUAL' | 'CSV_IMPORT' | 'BIOMETRIC';
@@ -40,6 +41,10 @@ export interface AttendanceRecord {
   checkOut: string | null;
   status: AttendanceStatus;
   notes: string | null;
+  shiftCode?: string | null;
+  shiftName?: string | null;
+  scheduledStart?: string | null;
+  lateCheckInMinutes?: number | null;
   employee: {
     id: string;
     employeeCode: string;
@@ -424,6 +429,27 @@ export interface SimulatedPunchPayload {
 
 export async function submitSimulatedPunch(payload: SimulatedPunchPayload) {
   const res = await apiClient.post('/attendance/simulated-punches', payload);
+  return res.data;
+}
+
+export interface CompanyGracePeriodSetting {
+  gracePeriodMinutes: number;
+  updatedAt: string | null;
+  updatedById: string | null;
+}
+
+export async function fetchCompanyGracePeriodSetting() {
+  const res = await apiClient.get<CompanyGracePeriodSetting>(
+    '/attendance/settings/grace-period',
+  );
+  return res.data;
+}
+
+export async function updateCompanyGracePeriodSetting(gracePeriodMinutes: number) {
+  const res = await apiClient.put<CompanyGracePeriodSetting>(
+    '/attendance/settings/grace-period',
+    { gracePeriodMinutes },
+  );
   return res.data;
 }
 

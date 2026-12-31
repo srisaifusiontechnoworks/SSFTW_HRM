@@ -6,10 +6,12 @@ import {
   NotFoundException,
   Optional,
 } from '@nestjs/common';
+import { AttendanceLedgerService } from '../attendance/attendance-ledger.service.js';
 import { type AuthenticatedUser, isTopExecutive } from '../auth/auth.types.js';
 import { PermissionEvaluationService } from '../auth/services/permission-evaluation.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { WorkflowService } from '../workflow/workflow.service.js';
+import { calculatePayroll } from '../payroll/payroll-calculator.js';
 import { calculateEarnedSalary } from './earned-salary-calculator.js';
 
 @Injectable()
@@ -19,6 +21,8 @@ export class AdvanceService {
     @Optional() private readonly workflowService?: WorkflowService,
     @Optional()
     private readonly permissionEvaluationService?: PermissionEvaluationService,
+    @Optional()
+    private readonly attendanceLedgerService?: AttendanceLedgerService,
   ) {}
 
   async getSalaryComponents(user?: AuthenticatedUser): Promise<
@@ -227,14 +231,113 @@ export class AdvanceService {
       );
     }
 
+    const now = new Date();
+    const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+
+    let monthlySalaryBasis = 0;
+    if (this.prisma.salaryStructure?.findFirst) {
+      const structure = await this.prisma.salaryStructure.findFirst({
+        where: {
+          employeeId: emp.id,
+          isActive: true,
+          effectiveFrom: { lte: now },
+        },
+        orderBy: { effectiveFrom: 'desc' },
+      });
+      if (!structure) {
+        throw new BadRequestException(
+          'Active salary structure is required to calculate net salary basis',
+        );
+      }
+      let loanRecovery = 0;
+      let salaryAdvanceRecovery = 0;
+      if (this.prisma.advanceInstallment?.findMany) {
+        const monthEnd = new Date(
+          Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0, 23, 59, 59, 999),
+        );
+        const dueInstallments = await this.prisma.advanceInstallment.findMany({
+          where: {
+            advanceRequest: {
+              employeeId: emp.id,
+              status: { in: ['DISBURSED', 'REPAYING'] },
+            },
+            status: { in: ['PENDING', 'PARTIAL'] },
+            dueDate: { gte: monthStart, lte: monthEnd },
+          },
+          select: {
+            remainingAmount: true,
+            advanceRequest: { select: { category: true } },
+          },
+        });
+        for (const inst of dueInstallments) {
+          const rem = Number(inst.remainingAmount ?? 0);
+          if (inst.advanceRequest.category === 'LOAN') {
+            loanRecovery += rem;
+          } else if (inst.advanceRequest.category === 'SALARY_ADVANCE') {
+            salaryAdvanceRecovery += rem;
+          }
+        }
+      }
+
+      const payrollCalc = calculatePayroll({
+        grossSalary: Number(structure.grossSalary),
+        calendarDays: 30,
+        paidDays: 30,
+        pfApplicable: structure.pfApplicable,
+        esiApplicable: structure.esiApplicable,
+        otPay: 0,
+        loanRecovery,
+        salaryAdvanceRecovery,
+      });
+      monthlySalaryBasis = payrollCalc.netSalary;
+    }
+
+    let scheduledWorkingDays = 0;
+    let fullDaysPresent = 0;
+    let halfDaysPresent = 0;
+    let approvedLeaveDays = 0;
+    if (this.attendanceLedgerService) {
+      const summary = await this.attendanceLedgerService.getEmployeePeriodSummary({
+        employeeId: emp.id,
+        from: monthStart,
+        to: now,
+      });
+      scheduledWorkingDays = summary.scheduledWorkingDays;
+      fullDaysPresent = summary.fullDaysPresent;
+      halfDaysPresent = summary.halfDaysPresent;
+      approvedLeaveDays = summary.approvedLeaveDays;
+    } else if (this.prisma.attendance?.findMany) {
+      const attRows = await this.prisma.attendance.findMany({
+        where: {
+          employeeId: emp.id,
+          date: { gte: monthStart, lte: now },
+        },
+        select: { status: true },
+      });
+      for (const row of attRows) {
+        if (row.status === 'PRESENT') {
+          fullDaysPresent++;
+          scheduledWorkingDays++;
+        } else if (row.status === 'HALF_DAY') {
+          halfDaysPresent++;
+          scheduledWorkingDays++;
+        } else if (row.status === 'ON_LEAVE') {
+          approvedLeaveDays++;
+          scheduledWorkingDays++;
+        } else if (row.status === 'ABSENT') {
+          scheduledWorkingDays++;
+        }
+      }
+    }
+
     const breakdown = calculateEarnedSalary({
-      monthlySalaryBasis: 0,
-      scheduledWorkingDays: 0,
-      fullDaysPresent: 0,
-      halfDaysPresent: 0,
-      approvedLeaveDays: 0,
+      monthlySalaryBasis,
+      scheduledWorkingDays,
+      fullDaysPresent,
+      halfDaysPresent,
+      approvedLeaveDays,
       salaryComponent: activePolicy.salaryComponent,
-      applicationDate: new Date().toISOString().slice(0, 10),
+      applicationDate: now.toISOString().slice(0, 10),
     });
 
     const isAboveCeiling = dto.requestedAmount > breakdown.earnedSalary;
@@ -570,6 +673,66 @@ export class AdvanceService {
         },
       });
       return repayment;
+    });
+  }
+
+  async configureRecovery(
+    user: AuthenticatedUser,
+    id: string,
+    dto: {
+      recoveryMode: 'SINGLE_PAYMENT' | 'MONTHLY_INSTALLMENT';
+      maxMonthlyInstallment?: number;
+    },
+  ) {
+    if (user.category !== 'HR' && user.category !== 'CEO') {
+      throw new ForbiddenException(
+        'Only HR or CEO can configure advance recovery',
+      );
+    }
+    if (
+      dto.recoveryMode !== 'SINGLE_PAYMENT' &&
+      dto.recoveryMode !== 'MONTHLY_INSTALLMENT'
+    ) {
+      throw new BadRequestException('Invalid recoveryMode');
+    }
+    if (dto.recoveryMode === 'MONTHLY_INSTALLMENT') {
+      const cap = dto.maxMonthlyInstallment;
+      if (
+        typeof cap !== 'number' ||
+        !Number.isFinite(cap) ||
+        cap <= 0 ||
+        Math.round(cap * 100) !== cap * 100
+      ) {
+        throw new BadRequestException(
+          'maxMonthlyInstallment must be a finite positive rupee amount (max 2 decimals)',
+        );
+      }
+    }
+
+    const req = await this.prisma.advanceRequest.findUnique({ where: { id } });
+    if (!req) throw new NotFoundException('Advance request not found');
+
+    const prevSnap =
+      req.calculationSnap && typeof req.calculationSnap === 'object'
+        ? (req.calculationSnap as Record<string, unknown>)
+        : {};
+
+    return this.prisma.advanceRequest.update({
+      where: { id },
+      data: {
+        calculationSnap: {
+          ...prevSnap,
+          recoveryConfig: {
+            mode: dto.recoveryMode,
+            maxMonthlyInstallment:
+              dto.recoveryMode === 'MONTHLY_INSTALLMENT'
+                ? dto.maxMonthlyInstallment
+                : null,
+            configuredById: user.id,
+            configuredAt: new Date().toISOString(),
+          },
+        } as any,
+      },
     });
   }
 

@@ -1,11 +1,17 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Clock, UserPlus, X } from 'lucide-react';
 import { extractApiErrorMessage } from '../../../api/client';
 import { overtimeApi, type OvertimeRequestRecord } from '../../../api/overtime';
 import { EnterpriseCard } from '../../../components/ui/Card';
 import { StatusBadge } from '../../../components/ui/StatusBadge';
+import { OvertimeInvestigationQueue } from '../../../components/overtime/OvertimeInvestigationQueue';
+import { OvertimeRequestCard } from '../../../components/overtime/OvertimeRequestCard';
 import { OvertimeRequestDetailModal } from '../../../components/overtime/OvertimeRequestDetailModal';
 import { useAuth } from '../../../context/AuthContext';
+import { formatTime12h } from '../../../utils/timeFormat';
+
+type SupervisorTab = 'overview' | 'records' | 'emergency' | 'history';
+const PAGE_SIZE = 10;
 
 export function SupervisorOvertimePage() {
   const { user, isLoading: authLoading } = useAuth();
@@ -14,6 +20,19 @@ export function SupervisorOvertimePage() {
   const [error, setError] = useState<string | null>(null);
   const [selectedReq, setSelectedReq] =
     useState<OvertimeRequestRecord | null>(null);
+  const [modalMode, setModalMode] = useState<'details' | 'timeline'>('details');
+  const [activeTab, setActiveTab] = useState<SupervisorTab>('overview');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
+  const [statusFilter, setStatusFilter] = useState('ALL');
+  const [typeFilter, setTypeFilter] = useState('ALL');
+  const [appliedFilters, setAppliedFilters] = useState({
+    from: '',
+    to: '',
+    status: 'ALL',
+    type: 'ALL',
+  });
+  const [page, setPage] = useState(1);
   const [assignTarget, setAssignTarget] =
     useState<OvertimeRequestRecord | null>(null);
   const [eligibleEmployees, setEligibleEmployees] = useState<
@@ -164,6 +183,27 @@ export function SupervisorOvertimePage() {
     }
   };
 
+  const filteredRequests = useMemo(() => {
+    return requests.filter((r) => {
+      const d = r.otDate.slice(0, 10);
+      if (appliedFilters.from && d < appliedFilters.from) return false;
+      if (appliedFilters.to && d > appliedFilters.to) return false;
+      if (appliedFilters.status !== 'ALL' && r.status !== appliedFilters.status) {
+        return false;
+      }
+      if (appliedFilters.type !== 'ALL' && r.type !== appliedFilters.type) {
+        return false;
+      }
+      return true;
+    });
+  }, [requests, appliedFilters]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredRequests.length / PAGE_SIZE));
+  const pagedRequests = useMemo(() => {
+    const start = (page - 1) * PAGE_SIZE;
+    return filteredRequests.slice(start, start + PAGE_SIZE);
+  }, [filteredRequests, page]);
+
   if (authLoading) return <div className="py-8 text-center text-sm text-[#64748B]">Loading…</div>;
   if (!user) return null;
 
@@ -177,17 +217,219 @@ export function SupervisorOvertimePage() {
         r.supervisorUserId === user.username),
   );
 
+  const allAssignments = requests.flatMap((r) => r.assignments ?? []);
+  const pendingRequestApprovals = requests.filter(
+    (r) =>
+      r.status === 'PENDING_APPROVAL' && r.currentWorkflowStage === 'SUPERVISOR',
+  );
+  const pendingSupervisorCount =
+    allAssignments.filter((a) => a.finalApprovalStatus === 'PENDING_SUPERVISOR')
+      .length + pendingRequestApprovals.length;
+  const earlyCheckoutCount = allAssignments.filter(
+    (a) => a.outcome === 'EARLY_CHECKOUT',
+  ).length;
+  const lateArrivalCount = allAssignments.filter(
+    (a) => a.outcome === 'LATE_IN',
+  ).length;
+  const missingPunchCount = allAssignments.filter(
+    (a) => a.outcome === 'MISSING_IN' || a.outcome === 'MISSING_OUT',
+  ).length;
+
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-[#182230]">
-          Supervisor Overtime Operations
-        </h1>
-        <p className="mt-1 text-sm text-[#64748B]">
-          Assign eligible employees to Planned OT and submit Emergency OT
-          requests.
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold text-[#182230]">
+            Supervisor Team OT & Attendance Exceptions
+          </h1>
+          <p className="mt-1 text-sm text-[#64748B]">
+            Investigate team attendance discrepancies (early checkout, late arrival,
+            late checkout), assign eligible employees to Planned OT, and submit
+            Emergency OT requests.
+          </p>
+        </div>
+        <button
+          type="button"
+          disabled={loading}
+          onClick={() => void loadData()}
+          className="rounded-lg border border-[#E5EAF0] bg-white px-3 py-1.5 text-xs font-semibold text-[#182230] hover:bg-[#F8FAFC] disabled:opacity-50"
+        >
+          {loading ? 'Refreshing…' : 'Refresh'}
+        </button>
       </div>
+
+      <div className="grid gap-3 sm:grid-cols-4">
+        <EnterpriseCard>
+          <p className="text-xs font-semibold text-[#64748B]">Pending Supervisor</p>
+          <p className="mt-1 text-2xl font-bold text-[#182230]">{pendingSupervisorCount}</p>
+        </EnterpriseCard>
+        <EnterpriseCard>
+          <p className="text-xs font-semibold text-[#64748B]">Early Checkout</p>
+          <p className="mt-1 text-2xl font-bold text-[#D97706]">{earlyCheckoutCount}</p>
+        </EnterpriseCard>
+        <EnterpriseCard>
+          <p className="text-xs font-semibold text-[#64748B]">Late Arrival</p>
+          <p className="mt-1 text-2xl font-bold text-[#2563EB]">{lateArrivalCount}</p>
+        </EnterpriseCard>
+        <EnterpriseCard>
+          <p className="text-xs font-semibold text-[#64748B]">Missing Punches</p>
+          <p className="mt-1 text-2xl font-bold text-[#D84B50]">{missingPunchCount}</p>
+        </EnterpriseCard>
+      </div>
+
+      <div className="flex flex-wrap gap-2 border-b border-[#E5EAF0] pb-2">
+        {(
+          [
+            ['overview', 'Overview & Discrepancies'],
+            ['records', 'Team OT Records'],
+            ['emergency', 'Create Emergency OT'],
+            ['history', 'Approval History'],
+          ] as Array<[SupervisorTab, string]>
+        ).map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            onClick={() => setActiveTab(key)}
+            className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+              activeTab === key
+                ? 'bg-[#182230] text-white'
+                : 'bg-[#F8FAFC] text-[#64748B] hover:bg-[#E5EAF0]'
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {activeTab === 'overview' && (
+        <div className="space-y-4">
+          {pendingRequestApprovals.length > 0 && (
+            <EnterpriseCard>
+              <h2 className="mb-3 text-base font-semibold text-[#182230]">
+                Pending Supervisor Request Approvals ({pendingRequestApprovals.length})
+              </h2>
+              <div className="space-y-3">
+                {pendingRequestApprovals.map((r) => (
+                  <OvertimeRequestCard
+                    key={r.id}
+                    request={r}
+                    userCategory={user.category}
+                    canApproveReject={true}
+                    onView={(req) => {
+                      setModalMode('details');
+                      setSelectedReq(req);
+                    }}
+                    onTimeline={(req) => {
+                      setModalMode('timeline');
+                      setSelectedReq(req);
+                    }}
+                    onUpdated={() => void loadData()}
+                  />
+                ))}
+              </div>
+            </EnterpriseCard>
+          )}
+          <OvertimeInvestigationQueue
+            requests={requests}
+            mode="SUPERVISOR"
+            onUpdated={() => void loadData()}
+          />
+        </div>
+      )}
+
+      {activeTab === 'records' && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-end gap-2 rounded-xl border border-[#E5EAF0] bg-[#F8FAFC] p-3">
+            <div>
+              <label className="mb-1 block text-[11px] font-medium text-[#64748B]">From</label>
+              <input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} className="rounded-lg border border-[#E5EAF0] bg-white px-2.5 py-1 text-xs" />
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] font-medium text-[#64748B]">To</label>
+              <input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} className="rounded-lg border border-[#E5EAF0] bg-white px-2.5 py-1 text-xs" />
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] font-medium text-[#64748B]">Type</label>
+              <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} className="rounded-lg border border-[#E5EAF0] bg-white px-2.5 py-1 text-xs">
+                <option value="ALL">All Types</option>
+                <option value="PLANNED">Planned</option>
+                <option value="EMERGENCY">Emergency</option>
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] font-medium text-[#64748B]">Status</label>
+              <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="rounded-lg border border-[#E5EAF0] bg-white px-2.5 py-1 text-xs">
+                <option value="ALL">All Statuses</option>
+                <option value="PENDING_APPROVAL">Pending Approval</option>
+                <option value="ATTENDANCE_MISMATCH">Attendance Mismatch</option>
+                <option value="PAYROLL_READY">Payroll Ready</option>
+                <option value="REJECTED">Rejected</option>
+              </select>
+            </div>
+            <button type="button" onClick={() => { setAppliedFilters({ from: dateFrom, to: dateTo, status: statusFilter, type: typeFilter }); setPage(1); }} className="rounded-lg bg-[#182230] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0F172A]">Apply Filters</button>
+            <button type="button" onClick={() => { setDateFrom(''); setDateTo(''); setStatusFilter('ALL'); setTypeFilter('ALL'); setAppliedFilters({ from: '', to: '', status: 'ALL', type: 'ALL' }); setPage(1); }} className="rounded-lg border border-[#E5EAF0] bg-white px-3 py-1.5 text-xs font-semibold text-[#64748B] hover:bg-[#F1F5F9]">Clear Filters</button>
+          </div>
+          <EnterpriseCard>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-[#E5EAF0] text-[#64748B]">
+                    <th className="py-2 pr-3">OT Date</th>
+                    <th className="py-2 pr-3">Job</th>
+                    <th className="py-2 pr-3">Type</th>
+                    <th className="py-2 pr-3">Time</th>
+                    <th className="py-2 pr-3">Assigned</th>
+                    <th className="py-2 pr-3">Status</th>
+                    <th className="py-2">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#E5EAF0]">
+                  {pagedRequests.length === 0 ? (
+                    <tr><td colSpan={7} className="py-6 text-center text-[#64748B]">No team OT records match your filters.</td></tr>
+                  ) : (
+                    pagedRequests.map((r) => (
+                      <tr key={r.id}>
+                        <td className="py-2.5 pr-3 font-medium text-[#182230]">{r.otDate.slice(0, 10)}</td>
+                        <td className="py-2.5 pr-3">{r.jobName}</td>
+                        <td className="py-2.5 pr-3">{r.type}</td>
+                        <td className="py-2.5 pr-3">{formatTime12h(r.startTime)}–{formatTime12h(r.endTime)}</td>
+                        <td className="py-2.5 pr-3">{r.assignments?.length ?? 0}</td>
+                        <td className="py-2.5 pr-3"><StatusBadge status={r.status} /></td>
+                        <td className="py-2.5">
+                          <button type="button" onClick={() => { setModalMode('details'); setSelectedReq(r); }} className="rounded border border-[#E5EAF0] px-2 py-1 text-xs font-medium text-[#2563EB] hover:bg-[#F8FAFC]">View Details</button>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+            {filteredRequests.length > PAGE_SIZE && (
+              <div className="mt-4 flex items-center justify-between border-t border-[#E5EAF0] pt-3 text-xs text-[#64748B]">
+                <span>Page {page} of {totalPages}</span>
+                <div className="flex gap-2">
+                  <button type="button" disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))} className="rounded border border-[#E5EAF0] px-2.5 py-1 disabled:opacity-40">Previous</button>
+                  <button type="button" disabled={page >= totalPages} onClick={() => setPage((p) => Math.min(totalPages, p + 1))} className="rounded border border-[#E5EAF0] px-2.5 py-1 disabled:opacity-40">Next</button>
+                </div>
+              </div>
+            )}
+          </EnterpriseCard>
+        </div>
+      )}
+
+      {activeTab === 'history' && (
+        <EnterpriseCard>
+          <h2 className="mb-3 text-base font-semibold text-[#182230]">Team OT Approval History</h2>
+          <div className="divide-y divide-[#E5EAF0]">
+            {requests.map((r) => (
+              <div key={r.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-xs">
+                <div><span className="font-semibold text-[#182230]">{r.otDate.slice(0, 10)}</span> • {r.jobName} ({formatTime12h(r.startTime)}–{formatTime12h(r.endTime)})</div>
+                <button type="button" onClick={() => { setModalMode('timeline'); setSelectedReq(r); }} className="rounded border border-[#E5EAF0] px-2.5 py-1 text-xs font-medium text-[#182230] hover:bg-[#F8FAFC]">View Timeline</button>
+              </div>
+            ))}
+          </div>
+        </EnterpriseCard>
+      )}
 
       {error && (
         <div className="rounded-xl border border-[#D84B50]/30 bg-[#D84B50]/10 p-3 text-sm text-[#D84B50]">
@@ -201,9 +443,10 @@ export function SupervisorOvertimePage() {
         </div>
       )}
 
-      <EnterpriseCard>
-        <h2 className="mb-4 text-lg font-semibold text-[#182230]">
-          Pending Employee Assignment ({pendingAssignments.length})
+      {activeTab === 'overview' && (
+        <EnterpriseCard>
+          <h2 className="mb-4 text-lg font-semibold text-[#182230]">
+            Pending Employee Assignment ({pendingAssignments.length})
         </h2>
         {loading ? (
           <p className="py-4 text-center text-sm text-[#64748B]">Loading…</p>
@@ -248,10 +491,12 @@ export function SupervisorOvertimePage() {
           </div>
         )}
       </EnterpriseCard>
+      )}
 
-      <EnterpriseCard>
-        <h2 className="mb-4 text-lg font-semibold text-[#182230]">
-          Create Emergency OT Request
+      {activeTab === 'emergency' && (
+        <EnterpriseCard>
+          <h2 className="mb-4 text-lg font-semibold text-[#182230]">
+            Create Emergency OT Request
         </h2>
         <form onSubmit={handleCreateEmergency} className="grid gap-3 sm:grid-cols-2">
           <div>
@@ -396,53 +641,7 @@ export function SupervisorOvertimePage() {
           </button>
         </form>
       </EnterpriseCard>
-
-      <EnterpriseCard>
-        <h2 className="mb-4 text-lg font-semibold text-[#182230]">
-          Team OT Requests ({requests.length})
-        </h2>
-        {loading ? (
-          <p className="py-6 text-center text-sm text-[#64748B]">Loading…</p>
-        ) : requests.length === 0 ? (
-          <p className="py-6 text-center text-sm text-[#64748B]">No OT requests found.</p>
-        ) : (
-          <div className="space-y-3">
-            {requests.map((r) => (
-              <div
-                key={r.id}
-                className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[#E5EAF0] p-4"
-              >
-                <div>
-                  <p className="text-base font-semibold text-[#182230]">
-                    {r.jobName} ({r.type})
-                  </p>
-                  <p className="mt-1 flex items-center gap-1.5 text-xs text-[#64748B]">
-                    <Clock className="h-3.5 w-3.5" aria-hidden="true" />
-                    {r.otDate.slice(0, 10)} • {r.startTime} → {r.endTime}
-                  </p>
-                </div>
-                <div className="flex items-center gap-2">
-                  <StatusBadge status={r.status} />
-                  <button
-                    type="button"
-                    onClick={() => setSelectedReq(r)}
-                    className="min-h-[36px] rounded-lg border border-[#E5EAF0] bg-white px-3 py-1 text-xs font-semibold text-[#182230] hover:bg-slate-50"
-                  >
-                    Details
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </EnterpriseCard>
-
-      <OvertimeRequestDetailModal
-        request={selectedReq}
-        userCategory={user.category}
-        onClose={() => setSelectedReq(null)}
-        onUpdated={() => void loadData()}
-      />
+      )}
 
       {assignTarget && (
         <div
@@ -537,6 +736,15 @@ export function SupervisorOvertimePage() {
             </form>
           </div>
         </div>
+      )}
+      {selectedReq && (
+        <OvertimeRequestDetailModal
+          request={selectedReq}
+          mode={modalMode}
+          userCategory={user.category}
+          onUpdated={() => void loadData()}
+          onClose={() => setSelectedReq(null)}
+        />
       )}
     </div>
   );

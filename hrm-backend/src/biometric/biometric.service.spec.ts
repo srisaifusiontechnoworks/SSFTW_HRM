@@ -200,4 +200,79 @@ describe('BiometricService (ZKTeco ADMS / TA Push)', () => {
     expect(res).toContain('TransTimes=08:00;20:00');
     expect(res).toContain('TransFlag=1111111111');
   });
+
+  it('14. processRawPunchesForDate interprets attState=255 (first=CHECK_IN, last=CHECK_OUT), skips unmapped, and is idempotent', async () => {
+    const createdPunches: any[] = [];
+    mockPrisma.biometricRawPunch.findMany = vi.fn().mockResolvedValue([
+      {
+        id: 'r1',
+        serialNumber: 'ZK-F09-001',
+        deviceUserPin: '10',
+        punchTime: new Date('2026-12-30T03:25:00Z'),
+        attState: 255,
+      },
+      {
+        id: 'r2',
+        serialNumber: 'ZK-F09-001',
+        deviceUserPin: '10',
+        punchTime: new Date('2026-12-30T07:30:00Z'),
+        attState: 255,
+      },
+      {
+        id: 'r3',
+        serialNumber: 'ZK-F09-001',
+        deviceUserPin: '10',
+        punchTime: new Date('2026-12-30T12:40:00Z'),
+        attState: 255,
+      },
+      {
+        id: 'r4',
+        serialNumber: 'ZK-F09-001',
+        deviceUserPin: '999',
+        punchTime: new Date('2026-12-30T04:00:00Z'),
+        attState: 255,
+      },
+    ]);
+    mockPrisma.biometricUserMapping = {
+      findMany: vi.fn().mockResolvedValue([
+        {
+          serialNumber: 'ZK-F09-001',
+          deviceUserPin: '10',
+          employeeId: 'emp-10',
+        },
+      ]),
+    };
+    mockPrisma.$transaction = vi.fn(async (cb: any) =>
+      cb({
+        attendancePunch: {
+          findFirst: vi.fn(async ({ where }: any) =>
+            createdPunches.find(
+              (p) =>
+                p.employeeId === where.employeeId &&
+                p.punchTime.getTime() === where.punchTime.getTime(),
+            ) ?? null,
+          ),
+          create: vi.fn(async ({ data }: any) => {
+            createdPunches.push(data);
+            return data;
+          }),
+        },
+        attendance: {
+          findUnique: vi.fn().mockResolvedValue(null),
+          create: vi.fn().mockResolvedValue({ id: 'att-1' }),
+        },
+      }),
+    );
+
+    const firstRun = await service.processRawPunchesForDate('2026-12-30');
+    expect(firstRun.mappedEmployees).toBe(1);
+    expect(firstRun.unmappedCount).toBe(1);
+    expect(firstRun.createdPunches).toBe(2);
+    expect(createdPunches[0].punchType).toBe('CHECK_IN');
+    expect(createdPunches[1].punchType).toBe('CHECK_OUT');
+
+    const secondRun = await service.processRawPunchesForDate('2026-12-30');
+    expect(secondRun.createdPunches).toBe(0);
+    expect(secondRun.skippedDuplicates).toBe(2);
+  });
 });

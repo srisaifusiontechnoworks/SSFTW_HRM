@@ -1,6 +1,7 @@
 import { Navigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { CEOOvertimePage } from '../ceo/overtime/CEOOvertimePage';
+import { CIOOvertimePage } from '../cio/overtime/CIOOvertimePage';
 import { EmployeeOvertimePage } from '../employee/overtime/EmployeeOvertimePage';
 import { HROvertimePage } from '../hr/overtime/HROvertimePage';
 import { ManagerOvertimePage } from '../manager/overtime/ManagerOvertimePage';
@@ -19,8 +20,9 @@ export function OvertimeRoleDispatcher() {
 
   switch (user.category) {
     case 'CEO':
-    case 'CIO':
       return <CEOOvertimePage />;
+    case 'CIO':
+      return <CIOOvertimePage />;
     case 'HR':
       return <HROvertimePage />;
     case 'MANAGER':

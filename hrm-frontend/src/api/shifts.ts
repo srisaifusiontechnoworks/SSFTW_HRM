@@ -189,9 +189,23 @@ export async function createShift(payload: {
   return res.data;
 }
 
+export interface ShiftDeactivationConfirmationPayload {
+  code: 'SHIFT_DEACTIVATION_CONFIRMATION_REQUIRED';
+  message?: string;
+  shiftId: string;
+  shiftCode: string;
+  shiftName: string;
+  affectedEmployeeCount: number;
+  currentCount: number;
+  futureCount: number;
+}
+
 export async function updateShift(
   id: string,
-  payload: Partial<ShiftDefinitionRecord> & { reason?: string },
+  payload: Partial<ShiftDefinitionRecord> & {
+    reason?: string;
+    confirmDeactivation?: boolean;
+  },
 ) {
   const res = await apiClient.patch<ShiftDefinitionRecord>(`/shifts/${id}`, payload);
   return res.data;
@@ -390,6 +404,21 @@ export async function managerReviewShiftChangeRequest(
   return res.data;
 }
 
+export async function saveShiftProposalAdjustment(
+  id: string,
+  payload: {
+    modifiedShiftId: string;
+    proposedEmployeeIds?: string[];
+    addedEmployeeIds?: string[];
+    removedEmployeeIds?: string[];
+    transferredEmployees?: Array<{ employeeId: string; toShiftId: string }>;
+    reason: string;
+  },
+) {
+  const res = await apiClient.post(`/shifts/change-requests/${id}/save-adjustment`, payload);
+  return res.data;
+}
+
 export interface SupervisorEditGrantRecord {
   id: string;
   requestId: string;
@@ -432,5 +461,19 @@ export async function supervisorResubmitRejectedRequest(
   payload: { modifiedShiftId: string; effectiveFrom?: string; effectiveTo?: string; reason: string },
 ) {
   const res = await apiClient.post(`/shifts/change-requests/${id}/supervisor-resubmit`, payload);
+  return res.data;
+}
+
+export async function ppcForwardToManager(id: string, remarks?: string) {
+  const res = await apiClient.post(`/shifts/change-requests/${id}/ppc-forward-to-manager`, {
+    remarks,
+  });
+  return res.data;
+}
+
+export async function ppcForwardShiftToManager(shiftId: string, remarks?: string) {
+  const res = await apiClient.post(`/shifts/${shiftId}/forward-to-manager`, {
+    remarks,
+  });
   return res.data;
 }

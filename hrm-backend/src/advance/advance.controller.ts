@@ -145,6 +145,20 @@ export class AdvanceController {
     return this.advanceService.getExecutiveSummary(user);
   }
 
+  @Permissions('advance:read')
+  @Patch('requests/:id/recovery-config')
+  configureRecovery(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body()
+    body: {
+      recoveryMode: 'SINGLE_PAYMENT' | 'MONTHLY_INSTALLMENT';
+      maxMonthlyInstallment?: number;
+    },
+  ) {
+    return this.advanceService.configureRecovery(user, id, body);
+  }
+
   @Permissions('advance:repayment_reverse')
   @Post('repayments/:repaymentId/reverse')
   reverseRepayment(

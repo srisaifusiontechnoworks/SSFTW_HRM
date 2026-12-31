@@ -21,8 +21,11 @@ import {
   fetchSupervisorEditGrants,
   fetchWeeklySchedule,
   managerReviewShiftChangeRequest,
+  ppcForwardShiftToManager,
+  ppcForwardToManager,
   ppcResubmitRejectedRequest,
   reviewShiftChangeRequest,
+  saveShiftProposalAdjustment,
   supervisorResubmitRejectedRequest,
   type SupervisorEditGrantRecord,
   reviewSundayDeclaration,
@@ -31,6 +34,7 @@ import {
   type ShiftAssignmentItem,
   type ShiftAuditLogRecord,
   type ShiftChangeRequestRecord,
+  type ShiftDeactivationConfirmationPayload,
   type ShiftDefinitionRecord,
   type ShiftAssignableEmployee,
   type ShiftMissingAlertRecord,
@@ -103,6 +107,13 @@ export function ShiftManagementPage() {
   const [editPaidBreak, setEditPaidBreak] = useState(0);
   const [editIsActive, setEditIsActive] = useState(true);
   const [editReason, setEditReason] = useState('');
+  const [deactivationConfirm, setDeactivationConfirm] = useState<
+    (ShiftDeactivationConfirmationPayload & {
+      pendingPayload: Parameters<typeof updateShift>[1];
+      fromEditModal: boolean;
+    }) | null
+  >(null);
+  const [confirmingDeactivation, setConfirmingDeactivation] = useState(false);
 
   // Assignment / Bulk / Change Request state (H1)
   const [deptFilter, setDeptFilter] = useState('');
@@ -137,6 +148,13 @@ export function ShiftManagementPage() {
   const [adjustingReqId, setAdjustingReqId] = useState<string | null>(null);
   const [adjustShiftId, setAdjustShiftId] = useState('');
   const [adjustReason, setAdjustReason] = useState('');
+  const [adjustProposedEmployeeIds, setAdjustProposedEmployeeIds] = useState<string[]>([]);
+  const [adjustAddedEmployeeIds, setAdjustAddedEmployeeIds] = useState<string[]>([]);
+  const [adjustRemovedEmployeeIds, setAdjustRemovedEmployeeIds] = useState<string[]>([]);
+  const [adjustTransfers, setAdjustTransfers] = useState<Array<{ employeeId: string; toShiftId: string }>>([]);
+  const [adjustAddEmpId, setAdjustAddEmpId] = useState('');
+  const [mgrRejectReqId, setMgrRejectReqId] = useState<string | null>(null);
+  const [mgrRejectReason, setMgrRejectReason] = useState('');
   const [editGrants, setEditGrants] = useState<SupervisorEditGrantRecord[]>([]);
   const [ppcResubmitReqId, setPpcResubmitReqId] = useState<string | null>(null);
   const [ppcResubmitShiftId, setPpcResubmitShiftId] = useState('');
@@ -318,23 +336,65 @@ export function ShiftManagementPage() {
       return;
     }
     try {
-      await updateShift(editingShiftId, {
-        name: editName.trim(),
-        startTime: editStartTime,
-        endTime: editEndTime,
-        isOvernight: editIsOvernight,
-        paidBreakMinutes: editPaidBreak,
-        isActive: editIsActive,
-        reason: editReason.trim() || undefined,
-      });
-      setSuccess('Shift definition updated.');
-      setEditingShiftId(null);
+      await executeShiftUpdate(
+        editingShiftId,
+        {
+          name: editName.trim(),
+          startTime: editStartTime,
+          endTime: editEndTime,
+          isOvernight: editIsOvernight,
+          paidBreakMinutes: editPaidBreak,
+          isActive: editIsActive,
+          reason: editReason.trim() || undefined,
+        },
+        true,
+      );
+    } catch {
+      // Error state handled inside executeShiftUpdate
+    }
+  };
+
+  const executeShiftUpdate = async (
+    shiftId: string,
+    payload: Parameters<typeof updateShift>[1],
+    fromEditModal: boolean,
+  ) => {
+    setError(null);
+    setSuccess(null);
+    try {
+      await updateShift(shiftId, payload);
+      setDeactivationConfirm(null);
+      if (fromEditModal) {
+        setEditingShiftId(null);
+        setSuccess('Shift definition updated.');
+      } else if (payload.isActive === false) {
+        setSuccess('Shift deactivated.');
+      } else if (payload.isActive === true) {
+        setSuccess('Shift activated.');
+      } else {
+        setSuccess('Shift definition updated.');
+      }
       await loadAll();
     } catch (err: unknown) {
-      const msg =
-        (err as { response?: { data?: { message?: string } } })?.response?.data
-          ?.message ?? 'Failed to update shift.';
-      setError(String(msg));
+      const data = (err as { response?: { data?: Record<string, unknown> } })
+        ?.response?.data;
+      if (data?.code === 'SHIFT_DEACTIVATION_CONFIRMATION_REQUIRED') {
+        setDeactivationConfirm({
+          code: 'SHIFT_DEACTIVATION_CONFIRMATION_REQUIRED',
+          message: typeof data.message === 'string' ? data.message : undefined,
+          shiftId: String(data.shiftId ?? shiftId),
+          shiftCode: String(data.shiftCode ?? ''),
+          shiftName: String(data.shiftName ?? ''),
+          affectedEmployeeCount: Number(data.affectedEmployeeCount ?? 0),
+          currentCount: Number(data.currentCount ?? 0),
+          futureCount: Number(data.futureCount ?? 0),
+          pendingPayload: payload,
+          fromEditModal,
+        });
+        return;
+      }
+      const msg = data?.message ?? 'Failed to update shift.';
+      setError(Array.isArray(msg) ? msg.join(', ') : String(msg));
     }
   };
 
@@ -494,15 +554,18 @@ export function ShiftManagementPage() {
                   onChange={(e) => setEndTime(e.target.value)}
                   className="rounded border border-zinc-300 px-2.5 py-1.5 text-sm"
                 />
-                <input
-                  type="number"
-                  min={0}
-                  max={240}
-                  value={paidBreak}
-                  onChange={(e) => setPaidBreak(Number(e.target.value))}
-                  placeholder="Break (min)"
-                  className="rounded border border-zinc-300 px-2.5 py-1.5 text-sm"
-                />
+                <label className="flex flex-col gap-1 text-xs font-medium text-zinc-700">
+                  <span>Paid Break Duration (minutes)</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={240}
+                    value={paidBreak}
+                    onChange={(e) => setPaidBreak(Number(e.target.value))}
+                    placeholder="Break (min)"
+                    className="rounded border border-zinc-300 px-2.5 py-1.5 text-sm font-normal text-zinc-900"
+                  />
+                </label>
               </div>
               <div className="flex items-center justify-between">
                 <label className="inline-flex items-center gap-2 text-sm text-zinc-700">
@@ -587,7 +650,11 @@ export function ShiftManagementPage() {
                         <button
                           type="button"
                           onClick={() =>
-                            void updateShift(s.id, { isActive: !s.isActive }).then(loadAll)
+                            void executeShiftUpdate(
+                              s.id,
+                              { isActive: !s.isActive },
+                              false,
+                            )
                           }
                           className="text-xs text-indigo-600 hover:underline"
                         >
@@ -845,15 +912,18 @@ export function ShiftManagementPage() {
                   onChange={(e) => setEditEndTime(e.target.value)}
                   className="rounded border border-zinc-300 bg-white px-2.5 py-1.5 text-sm"
                 />
-                <input
-                  type="number"
-                  min={0}
-                  max={240}
-                  value={editPaidBreak}
-                  onChange={(e) => setEditPaidBreak(Number(e.target.value))}
-                  placeholder="Paid Break (min)"
-                  className="rounded border border-zinc-300 bg-white px-2.5 py-1.5 text-sm"
-                />
+                <label className="flex flex-col gap-1 text-xs font-medium text-zinc-700">
+                  <span>Paid Break Duration (minutes)</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={240}
+                    value={editPaidBreak}
+                    onChange={(e) => setEditPaidBreak(Number(e.target.value))}
+                    placeholder="Paid Break (min)"
+                    className="rounded border border-zinc-300 bg-white px-2.5 py-1.5 text-sm font-normal text-zinc-900"
+                  />
+                </label>
                 <input
                   value={editReason}
                   onChange={(e) => setEditReason(e.target.value)}
@@ -1493,6 +1563,87 @@ export function ShiftManagementPage() {
           </div>
 
           {(isPpc || isSupervisor || isManager) && (
+            <>
+              {isPpc && selectedApprovalShiftId && (() => {
+                const selectedShiftObj = shifts.find((s) => s.id === selectedApprovalShiftId);
+                const activeShiftAsgs = assignments.filter(
+                  (a) => a.isActive && a.shiftId === selectedApprovalShiftId,
+                );
+                const hasActiveGrantOnShift = editGrants.some(
+                  (g) => g.shiftId === selectedApprovalShiftId && g.isActiveGrant,
+                );
+                const hasPendingSupOnShift = requests.some(
+                  (o) =>
+                    o.requestedShiftId === selectedApprovalShiftId &&
+                    o.requestedByRole === 'SUPERVISOR' &&
+                    o.status === 'PENDING_PPC',
+                );
+                const inHierarchyReq = requests.find(
+                  (o) =>
+                    o.requestedShiftId === selectedApprovalShiftId &&
+                    ['PENDING_MANAGER', 'PENDING_HR', 'PENDING_EXECUTIVE'].includes(o.status),
+                );
+                const forwardBlocked =
+                  activeShiftAsgs.length === 0 ||
+                  hasActiveGrantOnShift ||
+                  hasPendingSupOnShift ||
+                  Boolean(inHierarchyReq);
+                const blockReason = hasActiveGrantOnShift
+                  ? 'Cannot forward this shift yet. Temporary Supervisor edit access is active.'
+                  : hasPendingSupOnShift
+                    ? 'Cannot forward this shift yet. A Supervisor change request is awaiting PPC review.'
+                    : inHierarchyReq
+                      ? `Already forwarded to hierarchy (${inHierarchyReq.status}).`
+                      : activeShiftAsgs.length === 0
+                        ? 'Assign employees to this shift before forwarding.'
+                        : null;
+                return (
+                  <div className="rounded-lg border border-blue-200 bg-blue-50/60 p-4 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <h3 className="text-sm font-semibold text-zinc-900">
+                          {selectedShiftObj?.name} ({selectedShiftObj?.startTime}–{selectedShiftObj?.endTime}) — Changes &amp; Approval
+                        </h3>
+                        <p className="text-xs text-zinc-600">
+                          Assigned employees: {activeShiftAsgs.length}
+                          {activeShiftAsgs.length > 0
+                            ? ` (${activeShiftAsgs.map((a) => `${a.employee?.employeeCode || a.employeeId} [${a.assignedByRole || 'SYSTEM'}]`).join(', ')})`
+                            : ''}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={forwardBlocked}
+                        title={blockReason || 'Forward shift assignments to Department Manager'}
+                        onClick={() =>
+                          void ppcForwardShiftToManager(selectedApprovalShiftId)
+                            .then(() => {
+                              setSuccess('Forwarded shift workflow to Department Manager.');
+                              return loadAll();
+                            })
+                            .catch((err: unknown) => {
+                              const msg =
+                                (err as { response?: { data?: { message?: string | string[] } }; message?: string })
+                                  ?.response?.data?.message ||
+                                (err as { message?: string })?.message ||
+                                'Failed to forward to Department Manager';
+                              setError(Array.isArray(msg) ? msg.join(', ') : String(msg));
+                            })
+                        }
+                        className="rounded bg-blue-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+                      >
+                        Forward to Department Manager
+                      </button>
+                    </div>
+                    {blockReason && (
+                      <div className="text-xs font-medium text-amber-800">
+                        {blockReason}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
             <div className="rounded-lg border border-zinc-200 bg-white p-5 space-y-4">
               <div className="flex items-center justify-between">
                 <h2 className="text-sm font-semibold text-zinc-800">
@@ -1654,6 +1805,7 @@ export function ShiftManagementPage() {
                   : `Submit Change Request (${changeReqEmpIds.length} selected)`}
               </button>
             </div>
+            </>
           )}
 
           <div className="flex flex-wrap gap-2 text-xs">
@@ -1723,17 +1875,29 @@ export function ShiftManagementPage() {
                 <div className="flex flex-col items-end gap-2">
                   {isManager && r.status === 'PENDING_MANAGER' && (
                     <div className="flex flex-col items-end gap-2">
-                      <div className="flex gap-2">
+                      <div className="flex flex-wrap gap-2">
                         <button
                           type="button"
                           onClick={() =>
                             void managerReviewShiftChangeRequest(r.id, {
                               decision: 'APPROVED',
-                            }).then(loadAll)
+                            })
+                              .then(() => {
+                                setSuccess('Manager approved and forwarded proposal to HR.');
+                                return loadAll();
+                              })
+                              .catch((err: unknown) => {
+                                const msg =
+                                  (err as { response?: { data?: { message?: string | string[] } }; message?: string })
+                                    ?.response?.data?.message ||
+                                  (err as { message?: string })?.message ||
+                                  'Failed to approve proposal';
+                                setError(Array.isArray(msg) ? msg.join(', ') : String(msg));
+                              })
                           }
                           className="rounded bg-emerald-600 px-3 py-1 text-xs font-medium text-white"
                         >
-                          Manager Approve → HR
+                          Approve / Forward to HR
                         </button>
                         <button
                           type="button"
@@ -1741,69 +1905,300 @@ export function ShiftManagementPage() {
                             if (adjustingReqId === r.id) {
                               setAdjustingReqId(null);
                             } else {
+                              const versions = Array.isArray(r.proposalVersions) ? r.proposalVersions : [];
+                              const latestVer = (versions[versions.length - 1] ?? {}) as Record<string, unknown>;
+                              const latestShift = (latestVer.shiftId as string | undefined) || r.requestedShiftId;
+                              const confirmedForShift = assignments
+                                .filter((a) => a.isActive && a.shiftId === latestShift)
+                                .map((a) => a.employeeId);
+                              const initialProposed = Array.isArray(latestVer.proposedEmployeeIds)
+                                ? (latestVer.proposedEmployeeIds as string[])
+                                : Array.from(new Set([...confirmedForShift, r.employeeId]));
                               setAdjustingReqId(r.id);
-                              setAdjustShiftId(r.requestedShiftId);
+                              setAdjustShiftId(latestShift);
                               setAdjustReason('');
+                              setAdjustProposedEmployeeIds(initialProposed);
+                              setAdjustAddedEmployeeIds(
+                                Array.isArray(latestVer.addedEmployeeIds)
+                                  ? (latestVer.addedEmployeeIds as string[])
+                                  : [],
+                              );
+                              setAdjustRemovedEmployeeIds(
+                                Array.isArray(latestVer.removedEmployeeIds)
+                                  ? (latestVer.removedEmployeeIds as string[])
+                                  : [],
+                              );
+                              setAdjustTransfers(
+                                Array.isArray(latestVer.transferredEmployees)
+                                  ? (latestVer.transferredEmployees as Array<{ employeeId: string; toShiftId: string }>)
+                                  : [],
+                              );
+                              setAdjustAddEmpId('');
                             }
                           }}
                           className="rounded bg-amber-600 px-3 py-1 text-xs font-medium text-white"
                         >
-                          {adjustingReqId === r.id ? 'Cancel' : 'Adjust & Forward'}
+                          {adjustingReqId === r.id ? 'Close Change Assignment' : 'Change Assignment'}
                         </button>
                         <button
                           type="button"
-                          onClick={() =>
-                            void managerReviewShiftChangeRequest(r.id, {
-                              decision: 'REJECTED',
-                            }).then(loadAll)
-                          }
+                          onClick={() => {
+                            if (mgrRejectReqId === r.id) {
+                              setMgrRejectReqId(null);
+                            } else {
+                              setMgrRejectReqId(r.id);
+                              setMgrRejectReason('');
+                            }
+                          }}
                           className="rounded bg-red-600 px-3 py-1 text-xs font-medium text-white"
                         >
-                          Manager Reject → HR
+                          {mgrRejectReqId === r.id ? 'Cancel Reject' : 'Reject / Forward to HR'}
                         </button>
                       </div>
-                      {adjustingReqId === r.id && (
-                        <div className="flex flex-wrap items-center gap-2 rounded border border-amber-200 bg-amber-50 p-2">
-                          <select
-                            value={adjustShiftId}
-                            onChange={(e) => setAdjustShiftId(e.target.value)}
-                            className="rounded border border-zinc-300 px-2 py-1 text-xs"
-                          >
-                            {shifts
-                              .filter((s) => s.isActive)
-                              .map((s) => (
-                                <option key={s.id} value={s.id}>
-                                  {s.name} ({s.startTime}–{s.endTime})
-                                </option>
-                              ))}
-                          </select>
+
+                      {mgrRejectReqId === r.id && (
+                        <div className="flex flex-wrap items-center gap-2 rounded border border-red-200 bg-red-50 p-2 w-full">
                           <input
                             type="text"
-                            placeholder="Mandatory adjustment reason..."
-                            value={adjustReason}
-                            onChange={(e) => setAdjustReason(e.target.value)}
-                            className="rounded border border-zinc-300 px-2 py-1 text-xs w-52"
+                            placeholder="Mandatory Manager rejection reason (min 3 chars)..."
+                            value={mgrRejectReason}
+                            onChange={(e) => setMgrRejectReason(e.target.value)}
+                            className="rounded border border-zinc-300 px-2 py-1 text-xs flex-1 min-w-52"
                           />
                           <button
                             type="button"
                             onClick={async () => {
                               setError(null);
-                              if (adjustReason.trim().length < 3) {
-                                setError('Mandatory adjustment reason (min 3 chars) is required.');
+                              if (mgrRejectReason.trim().length < 3) {
+                                setError('Mandatory Manager rejection reason (min 3 chars) is required.');
                                 return;
                               }
-                              await managerReviewShiftChangeRequest(r.id, {
-                                decision: 'APPROVED',
-                                modifiedShiftId: adjustShiftId,
-                                modificationReason: adjustReason.trim(),
-                              });
-                              setAdjustingReqId(null);
-                              await loadAll();
+                              try {
+                                await managerReviewShiftChangeRequest(r.id, {
+                                  decision: 'REJECTED',
+                                  remarks: mgrRejectReason.trim(),
+                                });
+                                setMgrRejectReqId(null);
+                                setSuccess('Manager rejection recorded and forwarded to HR.');
+                                await loadAll();
+                              } catch (err: unknown) {
+                                const msg =
+                                  (err as { response?: { data?: { message?: string | string[] } }; message?: string })
+                                    ?.response?.data?.message ||
+                                  (err as { message?: string })?.message ||
+                                  'Failed to reject proposal';
+                                setError(Array.isArray(msg) ? msg.join(', ') : String(msg));
+                              }
                             }}
-                            className="rounded bg-emerald-700 px-2.5 py-1 text-xs font-medium text-white"
+                            className="rounded bg-red-700 px-2.5 py-1 text-xs font-medium text-white"
                           >
-                            Confirm & Forward
+                            Confirm Reject & Forward to HR
                           </button>
+                        </div>
+                      )}
+
+                      {adjustingReqId === r.id && (
+                        <div className="w-full space-y-3 rounded border border-amber-200 bg-amber-50 p-3 text-left">
+                          <div className="text-xs font-semibold uppercase tracking-wide text-amber-900">
+                            CHANGE ASSIGNMENT — PROPOSED CHANGES
+                          </div>
+
+                          {/* Part A — Current Confirmed Assignment (Read-Only) */}
+                          <div className="rounded border border-zinc-200 bg-white p-2.5">
+                            <div className="text-[11px] font-semibold text-zinc-700 mb-1">
+                              Part A — Current Confirmed Assignment (Read-Only)
+                            </div>
+                            <div className="text-xs text-zinc-600 space-y-1">
+                              {(() => {
+                                const confirmedList = assignments.filter(
+                                  (a) => a.isActive && (a.shiftId === r.requestedShiftId || a.employeeId === r.employeeId),
+                                );
+                                if (confirmedList.length === 0) {
+                                  return (
+                                    <div>
+                                      {r.employee?.employeeCode} — {r.employee?.firstName} {r.employee?.lastName} (No active confirmed assignment)
+                                    </div>
+                                  );
+                                }
+                                return confirmedList.map((a) => (
+                                  <div key={a.id} className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-100 pb-1 last:border-0">
+                                    <span>
+                                      <strong>{a.employee?.employeeCode || a.employeeId}</strong> — {a.employee?.firstName} {a.employee?.lastName}
+                                    </span>
+                                    <span className="text-[11px] text-zinc-500">
+                                      Shift: {a.shift?.name || a.shiftId} | From: {a.effectiveFrom?.slice(0, 10)}
+                                      {a.effectiveTo ? ` To: ${a.effectiveTo.slice(0, 10)}` : ' (Open)'} | Origin: {a.assignedByRole || 'SYSTEM'}
+                                    </span>
+                                  </div>
+                                ));
+                              })()}
+                            </div>
+                          </div>
+
+                          {/* Part B — Latest Proposed Assignment (Editable) */}
+                          <div className="rounded border border-zinc-200 bg-white p-2.5 space-y-2">
+                            <div className="text-[11px] font-semibold text-zinc-700">
+                              Part B — Latest Proposed Assignment (Editable)
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <label className="text-xs text-zinc-600">Target Shift:</label>
+                              <select
+                                value={adjustShiftId}
+                                onChange={(e) => setAdjustShiftId(e.target.value)}
+                                className="rounded border border-zinc-300 px-2 py-1 text-xs"
+                              >
+                                {shifts
+                                  .filter((s) => s.isActive)
+                                  .map((s) => (
+                                    <option key={s.id} value={s.id}>
+                                      {s.name} ({s.startTime}–{s.endTime})
+                                    </option>
+                                  ))}
+                              </select>
+                            </div>
+
+                            <div className="space-y-1">
+                              {adjustProposedEmployeeIds.map((empId) => {
+                                const emp = employees.find((e) => e.id === empId) || (r.employee?.id === empId ? r.employee : undefined);
+                                const activeAsg = assignments.find((a) => a.isActive && a.employeeId === empId);
+                                const transferEntry = adjustTransfers.find((t) => t.employeeId === empId);
+                                return (
+                                  <div key={empId} className="flex flex-wrap items-center justify-between gap-2 rounded bg-zinc-50 px-2 py-1 text-xs">
+                                    <span>
+                                      <strong>{emp?.employeeCode || empId}</strong> — {emp?.firstName} {emp?.lastName}
+                                      <span className="ml-2 text-[11px] text-zinc-500">
+                                        {activeAsg ? `Current: ${activeAsg.shift?.name || activeAsg.shiftId}` : 'Unassigned'}
+                                      </span>
+                                      {transferEntry && (
+                                        <span className="ml-2 rounded bg-blue-100 px-1.5 py-0.5 text-[10px] text-blue-800">
+                                          Transfer → {shifts.find((s) => s.id === transferEntry.toShiftId)?.name || transferEntry.toShiftId}
+                                        </span>
+                                      )}
+                                    </span>
+                                    <div className="flex items-center gap-1">
+                                      <select
+                                        value={transferEntry?.toShiftId || ''}
+                                        onChange={(e) => {
+                                          const toShiftId = e.target.value;
+                                          if (!toShiftId) {
+                                            setAdjustTransfers((prev) => prev.filter((t) => t.employeeId !== empId));
+                                          } else {
+                                            setAdjustTransfers((prev) => [
+                                              ...prev.filter((t) => t.employeeId !== empId),
+                                              { employeeId: empId, toShiftId },
+                                            ]);
+                                          }
+                                        }}
+                                        className="rounded border border-zinc-300 px-1.5 py-0.5 text-[11px]"
+                                      >
+                                        <option value="">Transfer to shift...</option>
+                                        {shifts
+                                          .filter((s) => s.isActive && s.id !== adjustShiftId)
+                                          .map((s) => (
+                                            <option key={s.id} value={s.id}>
+                                              Transfer → {s.name}
+                                            </option>
+                                          ))}
+                                      </select>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setAdjustProposedEmployeeIds((prev) => prev.filter((id) => id !== empId));
+                                          setAdjustRemovedEmployeeIds((prev) => Array.from(new Set([...prev, empId])));
+                                          setAdjustAddedEmployeeIds((prev) => prev.filter((id) => id !== empId));
+                                          setAdjustTransfers((prev) => prev.filter((t) => t.employeeId !== empId));
+                                        }}
+                                        className="rounded bg-red-100 px-2 py-0.5 text-[11px] font-medium text-red-700"
+                                      >
+                                        Remove
+                                      </button>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-2 pt-1">
+                              <select
+                                value={adjustAddEmpId}
+                                onChange={(e) => setAdjustAddEmpId(e.target.value)}
+                                className="rounded border border-zinc-300 px-2 py-1 text-xs flex-1 min-w-56"
+                              >
+                                <option value="">Add eligible employee to proposal...</option>
+                                {employees
+                                  .filter((e) => !adjustProposedEmployeeIds.includes(e.id))
+                                  .map((e) => {
+                                    const activeAsg = assignments.find((a) => a.isActive && a.employeeId === e.id);
+                                    const statusLabel = activeAsg
+                                      ? `Assigned (${activeAsg.shift?.name || activeAsg.shiftId})`
+                                      : 'Unassigned';
+                                    return (
+                                      <option key={e.id} value={e.id}>
+                                        {e.employeeCode} — {e.firstName} {e.lastName} [{statusLabel}]
+                                      </option>
+                                    );
+                                  })}
+                              </select>
+                              <button
+                                type="button"
+                                disabled={!adjustAddEmpId}
+                                onClick={() => {
+                                  if (!adjustAddEmpId) return;
+                                  setAdjustProposedEmployeeIds((prev) => Array.from(new Set([...prev, adjustAddEmpId])));
+                                  setAdjustAddedEmployeeIds((prev) => Array.from(new Set([...prev, adjustAddEmpId])));
+                                  setAdjustRemovedEmployeeIds((prev) => prev.filter((id) => id !== adjustAddEmpId));
+                                  setAdjustAddEmpId('');
+                                }}
+                                className="rounded bg-zinc-800 px-2.5 py-1 text-xs font-medium text-white disabled:opacity-50"
+                              >
+                                Add Employee
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* Part C — Manager Adjustment Reason & Save */}
+                          <div className="flex flex-wrap items-center gap-2">
+                            <input
+                              type="text"
+                              placeholder="Part C — Mandatory Manager adjustment reason (min 3 chars)..."
+                              value={adjustReason}
+                              onChange={(e) => setAdjustReason(e.target.value)}
+                              className="rounded border border-zinc-300 px-2 py-1 text-xs flex-1 min-w-56"
+                            />
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                setError(null);
+                                if (adjustReason.trim().length < 3) {
+                                  setError('Mandatory adjustment reason (min 3 chars) is required.');
+                                  return;
+                                }
+                                try {
+                                  await saveShiftProposalAdjustment(r.id, {
+                                    modifiedShiftId: adjustShiftId,
+                                    proposedEmployeeIds: adjustProposedEmployeeIds,
+                                    addedEmployeeIds: adjustAddedEmployeeIds,
+                                    removedEmployeeIds: adjustRemovedEmployeeIds,
+                                    transferredEmployees: adjustTransfers,
+                                    reason: adjustReason.trim(),
+                                  });
+                                  setAdjustingReqId(null);
+                                  setSuccess('Saved new Manager proposal version. Review and click Approve / Forward to HR or Reject / Forward to HR when ready.');
+                                  await loadAll();
+                                } catch (err: unknown) {
+                                  const msg =
+                                    (err as { response?: { data?: { message?: string | string[] } }; message?: string })
+                                      ?.response?.data?.message ||
+                                    (err as { message?: string })?.message ||
+                                    'Failed to save proposal adjustment';
+                                  setError(Array.isArray(msg) ? msg.join(', ') : String(msg));
+                                }
+                              }}
+                              className="rounded bg-emerald-700 px-3 py-1 text-xs font-medium text-white"
+                            >
+                              Save Adjustment
+                            </button>
+                          </div>
                         </div>
                       )}
                     </div>
@@ -1844,6 +2239,60 @@ export function ShiftManagementPage() {
                         >
                           PPC Reject
                         </button>
+                        {(() => {
+                          const hasActiveGrantOnShift = editGrants.some(
+                            (g) => g.shiftId === r.requestedShiftId && g.isActiveGrant,
+                          );
+                          const hasOtherPendingSupOnShift = requests.some(
+                            (o) =>
+                              o.id !== r.id &&
+                              o.requestedShiftId === r.requestedShiftId &&
+                              o.requestedByRole === 'SUPERVISOR' &&
+                              o.status === 'PENDING_PPC',
+                          );
+                          const forwardDisabled =
+                            hasActiveGrantOnShift || hasOtherPendingSupOnShift;
+                          return (
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                disabled={forwardDisabled}
+                                title={
+                                  hasActiveGrantOnShift
+                                    ? 'Cannot forward this shift yet. Temporary Supervisor edit access is active.'
+                                    : hasOtherPendingSupOnShift
+                                      ? 'Cannot forward this shift yet. Another Supervisor change request for this shift is awaiting PPC review.'
+                                      : 'Forward to Department Manager'
+                                }
+                                onClick={() =>
+                                  void ppcForwardToManager(r.id)
+                                    .then(() => {
+                                      setSuccess('Forwarded to Department Manager.');
+                                      return loadAll();
+                                    })
+                                    .catch((err: unknown) => {
+                                      const msg =
+                                        (err as { response?: { data?: { message?: string | string[] } }; message?: string })
+                                          ?.response?.data?.message ||
+                                        (err as { message?: string })?.message ||
+                                        'Failed to forward to Department Manager';
+                                      setError(Array.isArray(msg) ? msg.join(', ') : String(msg));
+                                    })
+                                }
+                                className="rounded bg-blue-600 px-3 py-1 text-xs font-medium text-white disabled:opacity-50"
+                              >
+                                Forward to Department Manager
+                              </button>
+                              {forwardDisabled && (
+                                <span className="text-[11px] text-amber-700">
+                                  {hasActiveGrantOnShift
+                                    ? 'Blocked: temporary Supervisor edit access active'
+                                    : 'Blocked: another Supervisor request pending for this shift'}
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })()}
                         {r.requestedBy?.id && (
                           <button
                             type="button"
@@ -2139,6 +2588,60 @@ export function ShiftManagementPage() {
                         >
                           {ppcResubmitReqId === r.id ? 'Cancel' : 'PPC Reassign & Resubmit'}
                         </button>
+                        {(() => {
+                          const hasActiveGrantOnShift = editGrants.some(
+                            (g) => g.shiftId === r.requestedShiftId && g.isActiveGrant,
+                          );
+                          const hasOtherPendingSupOnShift = requests.some(
+                            (o) =>
+                              o.id !== r.id &&
+                              o.requestedShiftId === r.requestedShiftId &&
+                              o.requestedByRole === 'SUPERVISOR' &&
+                              o.status === 'PENDING_PPC',
+                          );
+                          const forwardDisabled =
+                            hasActiveGrantOnShift || hasOtherPendingSupOnShift;
+                          return (
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                disabled={forwardDisabled}
+                                title={
+                                  hasActiveGrantOnShift
+                                    ? 'Cannot forward this shift yet. Temporary Supervisor edit access is active.'
+                                    : hasOtherPendingSupOnShift
+                                      ? 'Cannot forward this shift yet. Another Supervisor change request for this shift is awaiting PPC review.'
+                                      : 'Forward to Department Manager'
+                                }
+                                onClick={() =>
+                                  void ppcForwardToManager(r.id)
+                                    .then(() => {
+                                      setSuccess('Forwarded to Department Manager.');
+                                      return loadAll();
+                                    })
+                                    .catch((err: unknown) => {
+                                      const msg =
+                                        (err as { response?: { data?: { message?: string | string[] } }; message?: string })
+                                          ?.response?.data?.message ||
+                                        (err as { message?: string })?.message ||
+                                        'Failed to forward to Department Manager';
+                                      setError(Array.isArray(msg) ? msg.join(', ') : String(msg));
+                                    })
+                                }
+                                className="rounded bg-blue-600 px-3 py-1 text-xs font-medium text-white disabled:opacity-50"
+                              >
+                                Forward to Department Manager
+                              </button>
+                              {forwardDisabled && (
+                                <span className="text-[11px] text-amber-700">
+                                  {hasActiveGrantOnShift
+                                    ? 'Blocked: temporary Supervisor edit access active'
+                                    : 'Blocked: another Supervisor request pending for this shift'}
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })()}
                         {r.requestedBy?.id && (
                           <button
                             type="button"
@@ -2278,7 +2781,7 @@ export function ShiftManagementPage() {
                             }}
                             className="rounded bg-indigo-600 px-3 py-1 text-xs font-medium text-white"
                           >
-                            {supResubmitReqId === r.id ? 'Cancel' : 'Edit & Resubmit to Manager'}
+                            {supResubmitReqId === r.id ? 'Cancel Edit' : 'Edit Assignment'}
                           </button>
                           {supResubmitReqId === r.id && (
                             <div className="flex flex-wrap items-center gap-2 rounded border border-indigo-200 bg-indigo-50 p-2">
@@ -2315,12 +2818,12 @@ export function ShiftManagementPage() {
                                     reason: supResubmitReason.trim(),
                                   });
                                   setSupResubmitReqId(null);
-                                  setSuccess('Revised proposal resubmitted to Dept Manager → HR → CEO/CIO.');
+                                  setSuccess('Revised proposal sent to PPC for review.');
                                   await loadAll();
                                 }}
                                 className="rounded bg-indigo-700 px-2.5 py-1 text-xs font-medium text-white"
                               >
-                                Resubmit
+                                Send to PPC
                               </button>
                             </div>
                           )}
@@ -2764,6 +3267,87 @@ export function ShiftManagementPage() {
               ))}
             </tbody>
           </table>
+          </div>
+        </div>
+      )}
+      {deactivationConfirm && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="shift-deactivate-warning-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+        >
+          <div className="w-full max-w-md rounded-lg border border-zinc-200 bg-white p-5 shadow-xl space-y-4">
+            <div className="space-y-1">
+              <h3
+                id="shift-deactivate-warning-title"
+                className="text-base font-semibold text-zinc-900"
+              >
+                Confirm Shift Deactivation
+              </h3>
+              <p className="text-xs text-zinc-600">
+                Shift:{' '}
+                <span className="font-semibold text-zinc-900">
+                  {deactivationConfirm.shiftCode} — {deactivationConfirm.shiftName}
+                </span>
+              </p>
+            </div>
+
+            <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950 space-y-1.5">
+              <p className="font-medium">
+                This shift has {deactivationConfirm.affectedEmployeeCount} affected{' '}
+                {deactivationConfirm.affectedEmployeeCount === 1
+                  ? 'employee'
+                  : 'employees'}{' '}
+                with active assignments:
+              </p>
+              <ul className="list-disc pl-5 space-y-0.5 text-amber-900">
+                <li>
+                  Current assignments: {deactivationConfirm.currentCount}
+                </li>
+                <li>
+                  Future assignments: {deactivationConfirm.futureCount}
+                </li>
+              </ul>
+              <p className="pt-1 text-amber-900">
+                Existing assignment records will remain intact as historical records,
+                but future Attendance punches for these employees will no longer
+                resolve against this inactive shift until they receive a valid
+                replacement assignment.
+              </p>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={confirmingDeactivation}
+                onClick={() => setDeactivationConfirm(null)}
+                className="rounded-md border border-zinc-300 bg-white px-4 py-2 text-xs font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={confirmingDeactivation}
+                onClick={() => {
+                  setConfirmingDeactivation(true);
+                  void executeShiftUpdate(
+                    deactivationConfirm.shiftId,
+                    {
+                      ...deactivationConfirm.pendingPayload,
+                      isActive: false,
+                      confirmDeactivation: true,
+                    },
+                    deactivationConfirm.fromEditModal,
+                  ).finally(() => setConfirmingDeactivation(false));
+                }}
+                className="rounded-md bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
+              >
+                {confirmingDeactivation
+                  ? 'Deactivating...'
+                  : 'Confirm Deactivation'}
+              </button>
+            </div>
           </div>
         </div>
       )}

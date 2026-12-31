@@ -4,7 +4,9 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
+import { AttendanceReprocessingService } from '../attendance/attendance-reprocessing.service.js';
 import { type AuthenticatedUser, isTopExecutive } from '../auth/auth.types.js';
 import {
   type Prisma,
@@ -16,6 +18,12 @@ import {
   UserCategory,
 } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import {
+  BUSINESS_TIMEZONE,
+  computeIstInterval,
+  formatIst12Hour,
+  parseTimeToMinutes,
+} from '../common/ist-time.js';
 import { hasShiftTimeOverlap } from './shift-overlap.util.js';
 import type {
   AssignEmployeeRotationDto,
@@ -37,7 +45,11 @@ function normalizeUtcDate(date: Date): Date {
 
 @Injectable()
 export class ShiftsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional()
+    private readonly attendanceReprocessing?: AttendanceReprocessingService,
+  ) {}
 
   private getDepartmentScope(actor?: AuthenticatedUser): string[] | null {
     if (
@@ -122,6 +134,9 @@ export class ShiftsService {
       throw new ConflictException(`Shift code ${code} already exists`);
     }
 
+    const startMin = parseTimeToMinutes(dto.startTime);
+    const endMin = parseTimeToMinutes(dto.endTime);
+
     return this.prisma.$transaction(async (tx) => {
       if (dto.isDefault) {
         await tx.shiftDefinition.updateMany({
@@ -135,9 +150,9 @@ export class ShiftsService {
           code,
           name: dto.name.trim(),
           shiftType: dto.shiftType ?? ShiftType.CUSTOM,
-          startTime: dto.startTime,
-          endTime: dto.endTime,
-          isOvernight: dto.isOvernight ?? dto.endTime < dto.startTime,
+          startTime: dto.startTime.trim(),
+          endTime: dto.endTime.trim(),
+          isOvernight: dto.isOvernight ?? endMin <= startMin,
           paidBreakMinutes: dto.paidBreakMinutes ?? 0,
           isActive: true,
           isDefault: dto.isDefault ?? false,
@@ -177,7 +192,60 @@ export class ShiftsService {
       throw new ForbiddenException('Only PPC can configure default shifts');
     }
 
+    if (dto.startTime !== undefined) parseTimeToMinutes(dto.startTime);
+    if (dto.endTime !== undefined) parseTimeToMinutes(dto.endTime);
+
     return this.prisma.$transaction(async (tx) => {
+      if (existing.isActive && dto.isActive === false && tx.shiftAssignmentRecord?.findMany) {
+        const todayIso = new Intl.DateTimeFormat('en-CA', {
+          timeZone: BUSINESS_TIMEZONE,
+          year: 'numeric',
+          month: '2-digit',
+          day: '2-digit',
+        }).format(new Date());
+        const todayIst = new Date(`${todayIso}T00:00:00.000Z`);
+
+        const affectedRows = await tx.shiftAssignmentRecord.findMany({
+          where: {
+            shiftId: id,
+            isActive: true,
+            OR: [{ effectiveTo: null }, { effectiveTo: { gte: todayIst } }],
+          },
+          select: {
+            employeeId: true,
+            effectiveFrom: true,
+          },
+        });
+
+        const affectedEmployees = new Set<string>();
+        let currentCount = 0;
+        let futureCount = 0;
+        for (const row of affectedRows) {
+          affectedEmployees.add(row.employeeId);
+          const fromDate = normalizeUtcDate(new Date(row.effectiveFrom));
+          if (fromDate.getTime() <= todayIst.getTime()) {
+            currentCount += 1;
+          } else {
+            futureCount += 1;
+          }
+        }
+
+        const affectedEmployeeCount = affectedEmployees.size;
+        if (affectedEmployeeCount > 0 && dto.confirmDeactivation !== true) {
+          throw new ConflictException({
+            statusCode: 409,
+            code: 'SHIFT_DEACTIVATION_CONFIRMATION_REQUIRED',
+            message: `Deactivating shift ${existing.code} (${existing.name}) affects ${affectedEmployeeCount} employee(s). Confirm deactivation to proceed.`,
+            shiftId: existing.id,
+            shiftCode: existing.code,
+            shiftName: existing.name,
+            affectedEmployeeCount,
+            currentCount,
+            futureCount,
+          });
+        }
+      }
+
       if (dto.isDefault) {
         await tx.shiftDefinition.updateMany({
           where: { isDefault: true, id: { not: id } },
@@ -227,6 +295,11 @@ export class ShiftsService {
     },
     actor?: AuthenticatedUser,
   ) {
+    if (actor?.category === UserCategory.EMPLOYEE) {
+      throw new ForbiddenException(
+        'ESS employees must use /shifts/me for their own shift assignments',
+      );
+    }
     const scopeIds = this.getDepartmentScope(actor);
     if (scopeIds !== null) {
       if (scopeIds.length === 0) {
@@ -282,7 +355,7 @@ export class ShiftsService {
 
     const [rawAssignments, rotations, defaultShift] = await Promise.all([
       this.prisma.shiftAssignmentRecord.findMany({
-        where: { employeeId: emp.id },
+        where: { employeeId: emp.id, shift: { isActive: true } },
         orderBy: [{ effectiveFrom: 'desc' }],
         include: {
           shift: true,
@@ -295,7 +368,6 @@ export class ShiftsService {
                 select: {
                   firstName: true,
                   lastName: true,
-                  employeeCode: true,
                 },
               },
             },
@@ -317,51 +389,102 @@ export class ShiftsService {
       }),
     ]);
 
-    const today = normalizeUtcDate(now);
-    const todayMs = today.getTime();
-    const yesterdayMs = todayMs - 86400000;
-    const nowMs = now.getTime();
-
-    const toMinutes = (hhmm: string) => {
-      const [h, m] = hhmm.split(':').map(Number);
-      return (h || 0) * 60 + (m || 0);
+    const toBusinessDateIso = (raw: Date | string): string => {
+      const dt = raw instanceof Date ? raw : new Date(raw);
+      if (
+        dt.getUTCHours() === 0 &&
+        dt.getUTCMinutes() === 0 &&
+        dt.getUTCSeconds() === 0
+      ) {
+        return dt.toISOString().slice(0, 10);
+      }
+      return new Intl.DateTimeFormat('en-CA', {
+        timeZone: BUSINESS_TIMEZONE,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).format(dt);
     };
 
-    const assignments = rawAssignments.map((a) => {
-      const empInfo = (a as unknown as {
-        assignedBy?: {
-          username?: string;
-          employee?: { firstName?: string; lastName?: string } | null;
-        } | null;
-      }).assignedBy;
-      const assignedByName = empInfo?.employee
-        ? `${empInfo.employee.firstName ?? ''} ${empInfo.employee.lastName ?? ''}`.trim() ||
-          empInfo.username ||
-          a.assignedByRole
-        : empInfo?.username || a.assignedByRole;
-      return {
-        ...a,
-        assignedByName,
-      };
-    });
+    const todayIso = new Intl.DateTimeFormat('en-CA', {
+      timeZone: BUSINESS_TIMEZONE,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(now);
+    const today = new Date(`${todayIso}T00:00:00.000Z`);
+    const todayMs = today.getTime();
+    const yesterdayMs = todayMs - 86400000;
+    const yesterdayIso = new Date(yesterdayMs).toISOString().slice(0, 10);
+    const nowMs = now.getTime();
+
+    const assignments = rawAssignments
+      .filter((a) => a.shift && a.shift.isActive !== false)
+      .map((a) => {
+        const empInfo = (a as unknown as {
+          assignedBy?: {
+            username?: string;
+            category?: string;
+            employee?: { firstName?: string; lastName?: string } | null;
+          } | null;
+        }).assignedBy;
+        const originRole =
+          a.assignedByRole === 'SUPERVISOR' ? 'SUPERVISOR' : 'PPC';
+        // Never leak CEO/CIO/HR final-approver identity into ESS responses
+        const isHierarchyApprover =
+          empInfo?.category === 'CEO' ||
+          empInfo?.category === 'CIO' ||
+          empInfo?.category === 'HR' ||
+          empInfo?.category === 'MANAGER';
+        const assignedByName = isHierarchyApprover
+          ? originRole
+          : empInfo?.employee
+            ? `${empInfo.employee.firstName ?? ''} ${empInfo.employee.lastName ?? ''}`.trim() ||
+              empInfo.username ||
+              originRole
+            : empInfo?.username || originRole;
+
+        return {
+          id: a.id,
+          effectiveFrom: toBusinessDateIso(a.effectiveFrom),
+          effectiveTo: a.effectiveTo ? toBusinessDateIso(a.effectiveTo) : null,
+          isActive: a.isActive,
+          assignedByRole: originRole,
+          assignedByName,
+          shift: {
+            id: a.shift.id,
+            code: a.shift.code,
+            name: a.shift.name,
+            startTime: a.shift.startTime,
+            endTime: a.shift.endTime,
+            startTime12h: formatIst12Hour(
+              computeIstInterval(todayIso, a.shift.startTime, a.shift.endTime).startAt,
+            ),
+            endTime12h: formatIst12Hour(
+              computeIstInterval(todayIso, a.shift.startTime, a.shift.endTime).endAt,
+            ),
+            isOvernight: a.shift.isOvernight,
+            isDefault: a.shift.isDefault,
+            isActive: a.shift.isActive ?? true,
+            shiftClassification: a.shift.isOvernight ? 'NIGHT' : 'DAY',
+          },
+        };
+      });
 
     const todayShift =
       assignments.find((a) => {
         if (!a.isActive) return false;
-        const fromMs = normalizeUtcDate(new Date(a.effectiveFrom)).getTime();
+        const fromMs = new Date(`${a.effectiveFrom}T00:00:00.000Z`).getTime();
         const toMs = a.effectiveTo
-          ? normalizeUtcDate(new Date(a.effectiveTo)).getTime()
+          ? new Date(`${a.effectiveTo}T00:00:00.000Z`).getTime()
           : null;
         if (fromMs <= todayMs && (toMs === null || toMs >= todayMs)) {
           return true;
         }
-        // Overnight spillover: shift started yesterday and ends today after midnight
+        // Overnight spillover: shift started yesterday (IST) and ends today after midnight
         if (a.shift?.isOvernight && fromMs <= yesterdayMs && (toMs === null || toMs >= yesterdayMs)) {
-          const startMin = toMinutes(a.shift.startTime);
-          let endMin = toMinutes(a.shift.endTime);
-          if (endMin <= startMin) endMin += 1440;
-          const shiftEndMs = yesterdayMs + endMin * 60000;
-          return nowMs < shiftEndMs;
+          const { endAt } = computeIstInterval(yesterdayIso, a.shift.startTime, a.shift.endTime);
+          return nowMs < endAt.getTime();
         }
         return false;
       }) ?? null;
@@ -369,12 +492,13 @@ export class ShiftsService {
     const upcomingShifts = assignments
       .filter((a) => {
         if (!a.isActive) return false;
-        const fromMs = normalizeUtcDate(new Date(a.effectiveFrom)).getTime();
+        const fromMs = new Date(`${a.effectiveFrom}T00:00:00.000Z`).getTime();
         return fromMs > todayMs;
       })
       .sort(
         (a, b) =>
-          new Date(a.effectiveFrom).getTime() - new Date(b.effectiveFrom).getTime(),
+          new Date(`${a.effectiveFrom}T00:00:00.000Z`).getTime() -
+          new Date(`${b.effectiveFrom}T00:00:00.000Z`).getTime(),
       );
 
     const shiftHistory = assignments.filter((a) => {
@@ -404,7 +528,10 @@ export class ShiftsService {
     }
 
     const [employee, shift, existingActive] = await Promise.all([
-      this.prisma.employee.findUnique({ where: { id: dto.employeeId } }),
+      this.prisma.employee.findUnique({
+        where: { id: dto.employeeId },
+        select: { id: true, departmentId: true },
+      }),
       this.prisma.shiftDefinition.findUnique({ where: { id: dto.shiftId } }),
       this.prisma.shiftAssignmentRecord.findFirst({
         where: { employeeId: dto.employeeId, isActive: true },
@@ -469,16 +596,19 @@ export class ShiftsService {
       }
 
       if (!hasActiveGrantForShift && existingActive) {
-        // Block only if modifying the same shift or overlapping an existing active assignment
+        // Block only if modifying the same shift or overlapping an existing active assignment on an active shift
         const existingWithShift = existingActive as unknown as {
           shiftId?: string;
           effectiveFrom?: Date;
           effectiveTo?: Date | null;
-          shift?: { startTime: string; endTime: string; isOvernight: boolean };
+          shift?: { startTime: string; endTime: string; isOvernight: boolean; isActive?: boolean };
         };
+        const existingShiftIsActive = existingWithShift.shift?.isActive !== false;
         const sameShift = existingWithShift.shiftId === dto.shiftId || !existingWithShift.shift;
         const overlapsExisting =
-          existingWithShift.shift && existingWithShift.effectiveFrom
+          existingShiftIsActive &&
+          existingWithShift.shift &&
+          existingWithShift.effectiveFrom
             ? hasShiftTimeOverlap(
                 {
                   effectiveFrom: existingWithShift.effectiveFrom,
@@ -497,7 +627,7 @@ export class ShiftsService {
               )
             : false;
 
-        if (sameShift || overlapsExisting) {
+        if ((existingShiftIsActive && sameShift) || overlapsExisting) {
           throw new ForbiddenException(
             'Supervisor cannot directly modify an existing shift assignment; submit a change request instead',
           );
@@ -505,7 +635,7 @@ export class ShiftsService {
       }
     }
 
-    return this.prisma.$transaction(async (tx) => {
+    const assigned = await this.prisma.$transaction(async (tx) => {
       const sameShiftOrOverlap =
         existingActive &&
         (existingActive.shiftId === dto.shiftId ||
@@ -526,7 +656,10 @@ export class ShiftsService {
                 isOvernight: shift.isOvernight,
               },
             )));
-      if (existingActive && sameShiftOrOverlap) {
+      if (
+        existingActive &&
+        (sameShiftOrOverlap || existingActive.shift?.isActive === false)
+      ) {
         await tx.shiftAssignmentRecord.update({
           where: { id: existingActive.id },
           data: { isActive: false },
@@ -564,6 +697,24 @@ export class ShiftsService {
 
       return assignment;
     });
+
+    if (this.attendanceReprocessing) {
+      await this.attendanceReprocessing
+        .reprocessConfirmedAssignments({
+          trigger: `CONFIRMED_SHIFT_ASSIGNED:${assigned.id}`,
+          actorUserId: actor.id,
+          targets: [
+            {
+              employeeId: dto.employeeId,
+              effectiveFrom,
+              effectiveTo,
+            },
+          ],
+        })
+        .catch(() => undefined);
+    }
+
+    return assigned;
   }
 
   async bulkAssignShifts(actor: AuthenticatedUser, dto: BulkAssignShiftDto) {
@@ -664,7 +815,7 @@ export class ShiftsService {
       const latest = empAssigns[0] ?? null;
 
       for (const a of empAssigns) {
-        if (!a.shift) continue;
+        if (!a.shift || !a.shift.isActive) continue;
         const overlaps = hasShiftTimeOverlap(
           {
             effectiveFrom: a.effectiveFrom,
@@ -830,7 +981,10 @@ export class ShiftsService {
     }
 
     const [employee, shift, currentAssignment] = await Promise.all([
-      this.prisma.employee.findUnique({ where: { id: dto.employeeId } }),
+      this.prisma.employee.findUnique({
+        where: { id: dto.employeeId },
+        select: { id: true, departmentId: true },
+      }),
       this.prisma.shiftDefinition.findUnique({ where: { id: dto.requestedShiftId } }),
       this.prisma.shiftAssignmentRecord.findFirst({
         where: { employeeId: dto.employeeId, isActive: true },
@@ -900,6 +1054,13 @@ export class ShiftsService {
     ];
 
     return this.prisma.$transaction(async (tx) => {
+      if (actor.category === UserCategory.PPC) {
+        await this.assertShiftNotBlockedForManagerForwarding(
+          tx,
+          dto.requestedShiftId,
+        );
+      }
+
       const req = await tx.shiftChangeRequest.create({
         data: {
           workflowKind,
@@ -1014,8 +1175,24 @@ export class ShiftsService {
       throw new ForbiddenException('Self-approval is not allowed');
     }
 
+    if (
+      decision === 'REJECTED' &&
+      (!remarks || remarks.trim().length < 3) &&
+      (!adjustment?.modificationReason || adjustment.modificationReason.trim().length < 3)
+    ) {
+      throw new BadRequestException(
+        'Mandatory rejection reason (min 3 characters) is required',
+      );
+    }
+
+    const existingVersions = Array.isArray(req.proposalVersions)
+      ? (req.proposalVersions as Array<Record<string, unknown>>)
+      : [];
+    const latestVersion = existingVersions[existingVersions.length - 1] ?? {};
+    const latestShiftId =
+      (latestVersion.shiftId as string | undefined) ?? req.requestedShiftId;
     const hasAdjustment = Boolean(
-      adjustment?.modifiedShiftId && adjustment.modifiedShiftId !== req.requestedShiftId,
+      adjustment?.modifiedShiftId && adjustment.modifiedShiftId !== latestShiftId,
     );
     if (
       hasAdjustment &&
@@ -1026,9 +1203,6 @@ export class ShiftsService {
       );
     }
 
-    const existingVersions = Array.isArray(req.proposalVersions)
-      ? (req.proposalVersions as Array<Record<string, unknown>>)
-      : [];
     const nextVersions = [
       ...existingVersions,
       {
@@ -1036,8 +1210,13 @@ export class ShiftsService {
         stage: 'MANAGER_REVIEW',
         decision,
         actorId: actor.id,
+        actorRole: actor.category,
         actorUsername: actor.username,
-        shiftId: hasAdjustment ? adjustment?.modifiedShiftId : req.requestedShiftId,
+        shiftId: hasAdjustment ? adjustment?.modifiedShiftId : latestShiftId,
+        proposedEmployeeIds: latestVersion.proposedEmployeeIds,
+        addedEmployeeIds: latestVersion.addedEmployeeIds,
+        removedEmployeeIds: latestVersion.removedEmployeeIds,
+        transferredEmployees: latestVersion.transferredEmployees,
         reason: hasAdjustment
           ? adjustment?.modificationReason?.trim()
           : remarks?.trim() || `Manager ${decision}`,
@@ -1124,7 +1303,7 @@ export class ShiftsService {
       ? new Date(modification.effectiveTo)
       : req.effectiveTo;
 
-    return this.prisma.$transaction(async (tx) => {
+    const execResult = await this.prisma.$transaction(async (tx) => {
       if (decision === 'APPROVED') {
         await tx.shiftAssignmentRecord.updateMany({
           where: { employeeId: req.employeeId, isActive: true },
@@ -1189,6 +1368,135 @@ export class ShiftsService {
 
 
 
+  async saveProposalAdjustment(
+    actor: AuthenticatedUser,
+    id: string,
+    dto: {
+      modifiedShiftId: string;
+      proposedEmployeeIds?: string[];
+      addedEmployeeIds?: string[];
+      removedEmployeeIds?: string[];
+      transferredEmployees?: Array<{ employeeId: string; toShiftId: string }>;
+      reason: string;
+    },
+  ) {
+    if (!dto?.reason || dto.reason.trim().length < 3) {
+      throw new BadRequestException(
+        'Mandatory adjustment reason (min 3 characters) is required',
+      );
+    }
+
+    const req = await this.prisma.shiftChangeRequest.findUnique({ where: { id } });
+    if (!req) throw new NotFoundException('Shift change request not found');
+    if (req.requestedById === actor.id) {
+      throw new ForbiddenException('Self-adjustment of own request is not allowed');
+    }
+
+    const stageAllowed =
+      (actor.category === UserCategory.MANAGER &&
+        req.status === ShiftChangeStatus.PENDING_MANAGER) ||
+      (actor.category === UserCategory.HR &&
+        req.status === ShiftChangeStatus.PENDING_HR) ||
+      ((actor.category === UserCategory.CEO ||
+        actor.category === UserCategory.CIO) &&
+        req.status === ShiftChangeStatus.PENDING_EXECUTIVE);
+
+    if (!stageAllowed) {
+      throw new ForbiddenException(
+        `Role ${actor.category} cannot adjust proposal in status ${req.status}`,
+      );
+    }
+
+    const targetShift = await this.prisma.shiftDefinition.findUnique({
+      where: { id: dto.modifiedShiftId },
+    });
+    if (!targetShift || !targetShift.isActive) {
+      throw new BadRequestException('Selected shift must be active');
+    }
+
+    const empIdsToCheck = Array.from(
+      new Set([
+        ...(dto.proposedEmployeeIds ?? []),
+        ...(dto.addedEmployeeIds ?? []),
+        ...(dto.removedEmployeeIds ?? []),
+        ...(dto.transferredEmployees ?? []).map((t) => t.employeeId),
+      ]),
+    );
+    for (const empId of empIdsToCheck) {
+      const emp = await this.prisma.employee.findUnique({
+        where: { id: empId },
+        select: { id: true, departmentId: true },
+      });
+      if (!emp) {
+        throw new NotFoundException(`Employee ${empId} not found`);
+      }
+      this.assertEmployeeInScope(actor, emp.departmentId);
+    }
+
+    const existingVersions = Array.isArray(req.proposalVersions)
+      ? (req.proposalVersions as Array<Record<string, unknown>>)
+      : [];
+    const prevVersion = existingVersions[existingVersions.length - 1] ?? {};
+    const beforeProposal = {
+      shiftId: (prevVersion.shiftId as string | undefined) ?? req.requestedShiftId,
+      proposedEmployeeIds:
+        (prevVersion.proposedEmployeeIds as string[] | undefined) ?? [
+          req.employeeId,
+        ],
+    };
+    const afterProposal = {
+      shiftId: dto.modifiedShiftId,
+      proposedEmployeeIds:
+        dto.proposedEmployeeIds ?? beforeProposal.proposedEmployeeIds,
+      addedEmployeeIds: dto.addedEmployeeIds ?? [],
+      removedEmployeeIds: dto.removedEmployeeIds ?? [],
+      transferredEmployees: dto.transferredEmployees ?? [],
+    };
+
+    const nextVersions = [
+      ...existingVersions,
+      {
+        version: existingVersions.length + 1,
+        previousVersion: existingVersions.length || null,
+        stage: `${actor.category}_ADJUSTMENT_SAVED`,
+        actorId: actor.id,
+        actorRole: actor.category,
+        actorUsername: actor.username,
+        shiftId: dto.modifiedShiftId,
+        proposedEmployeeIds: afterProposal.proposedEmployeeIds,
+        addedEmployeeIds: afterProposal.addedEmployeeIds,
+        removedEmployeeIds: afterProposal.removedEmployeeIds,
+        transferredEmployees: afterProposal.transferredEmployees,
+        beforeProposal,
+        afterProposal,
+        reason: dto.reason.trim(),
+        timestamp: new Date().toISOString(),
+      },
+    ];
+
+    return this.prisma.$transaction(async (tx) => {
+      const updated = await tx.shiftChangeRequest.update({
+        where: { id },
+        data: {
+          proposalVersions: nextVersions as never,
+        },
+      });
+
+      await this.logAudit(tx, {
+        entityType: 'ShiftChangeRequest',
+        entityId: id,
+        action: `${actor.category}_PROPOSAL_ADJUSTMENT_SAVED`,
+        actor,
+        reason: dto.reason.trim(),
+        effectiveDate: req.effectiveFrom,
+        previousValue: beforeProposal,
+        newValue: afterProposal,
+      });
+
+      return updated;
+    });
+  }
+
   async hrReviewManagerChangeRequest(
     actor: AuthenticatedUser,
     id: string,
@@ -1219,9 +1527,9 @@ export class ShiftsService {
     const existingVersions = Array.isArray(req.proposalVersions)
       ? (req.proposalVersions as Array<Record<string, unknown>>)
       : [];
+    const latestVersion = existingVersions[existingVersions.length - 1] ?? {};
     const latestShiftId =
-      (existingVersions[existingVersions.length - 1]?.shiftId as string | undefined) ??
-      req.requestedShiftId;
+      (latestVersion.shiftId as string | undefined) ?? req.requestedShiftId;
     const hasAdjustment = Boolean(
       adjustment?.modifiedShiftId && adjustment.modifiedShiftId !== latestShiftId,
     );
@@ -1241,8 +1549,13 @@ export class ShiftsService {
         stage: 'HR_REVIEW',
         decision,
         actorId: actor.id,
+        actorRole: actor.category,
         actorUsername: actor.username,
         shiftId: hasAdjustment ? adjustment?.modifiedShiftId : latestShiftId,
+        proposedEmployeeIds: latestVersion.proposedEmployeeIds,
+        addedEmployeeIds: latestVersion.addedEmployeeIds,
+        removedEmployeeIds: latestVersion.removedEmployeeIds,
+        transferredEmployees: latestVersion.transferredEmployees,
         reason: hasAdjustment
           ? adjustment?.modificationReason?.trim()
           : remarks?.trim() || `HR ${decision}`,
@@ -1317,9 +1630,9 @@ export class ShiftsService {
     const existingVersions = Array.isArray(req.proposalVersions)
       ? (req.proposalVersions as Array<Record<string, unknown>>)
       : [];
+    const latestVersion = existingVersions[existingVersions.length - 1] ?? {};
     const latestShiftId =
-      (existingVersions[existingVersions.length - 1]?.shiftId as string | undefined) ??
-      req.requestedShiftId;
+      (latestVersion.shiftId as string | undefined) ?? req.requestedShiftId;
     const hasAdjustment = Boolean(
       adjustment?.modifiedShiftId && adjustment.modifiedShiftId !== latestShiftId,
     );
@@ -1337,6 +1650,19 @@ export class ShiftsService {
         ? adjustment.modifiedShiftId
         : latestShiftId;
 
+    const addedEmployeeIds = Array.isArray(latestVersion.addedEmployeeIds)
+      ? (latestVersion.addedEmployeeIds as string[])
+      : [];
+    const removedEmployeeIds = Array.isArray(latestVersion.removedEmployeeIds)
+      ? (latestVersion.removedEmployeeIds as string[])
+      : [];
+    const transferredEmployees = Array.isArray(latestVersion.transferredEmployees)
+      ? (latestVersion.transferredEmployees as Array<{
+          employeeId: string;
+          toShiftId: string;
+        }>)
+      : [];
+
     const nextVersions = [
       ...existingVersions,
       {
@@ -1344,8 +1670,13 @@ export class ShiftsService {
         stage: `${actor.category}_FINAL_REVIEW`,
         decision,
         actorId: actor.id,
+        actorRole: actor.category,
         actorUsername: actor.username,
         shiftId: finalShiftId,
+        proposedEmployeeIds: latestVersion.proposedEmployeeIds,
+        addedEmployeeIds,
+        removedEmployeeIds,
+        transferredEmployees,
         reason: hasAdjustment
           ? adjustment?.modificationReason?.trim()
           : remarks?.trim() || `${actor.category} ${decision}`,
@@ -1368,7 +1699,7 @@ export class ShiftsService {
         ? 'PPC'
         : 'SUPERVISOR');
 
-    return this.prisma.$transaction(async (tx) => {
+    const execResult = await this.prisma.$transaction(async (tx) => {
       if (decision === 'APPROVED') {
         await tx.shiftAssignmentRecord.updateMany({
           where: { employeeId: req.employeeId, isActive: true },
@@ -1386,6 +1717,52 @@ export class ShiftsService {
             notes: `Approved by ${actor.category}: ${remarks?.trim() || adjustment?.modificationReason?.trim() || req.reason}`,
           },
         });
+
+        for (const addEmpId of addedEmployeeIds) {
+          if (addEmpId === req.employeeId) continue;
+          await tx.shiftAssignmentRecord.updateMany({
+            where: { employeeId: addEmpId, isActive: true },
+            data: { isActive: false },
+          });
+          await tx.shiftAssignmentRecord.create({
+            data: {
+              employeeId: addEmpId,
+              shiftId: finalShiftId,
+              effectiveFrom: req.effectiveFrom,
+              effectiveTo: req.effectiveTo,
+              isActive: true,
+              assignedById: actor.id,
+              assignedByRole: preservedOrigin,
+              notes: `Added via approved proposal ${id} by ${actor.category}`,
+            },
+          });
+        }
+
+        for (const remEmpId of removedEmployeeIds) {
+          await tx.shiftAssignmentRecord.updateMany({
+            where: { employeeId: remEmpId, shiftId: finalShiftId, isActive: true },
+            data: { isActive: false },
+          });
+        }
+
+        for (const tr of transferredEmployees) {
+          await tx.shiftAssignmentRecord.updateMany({
+            where: { employeeId: tr.employeeId, isActive: true },
+            data: { isActive: false },
+          });
+          await tx.shiftAssignmentRecord.create({
+            data: {
+              employeeId: tr.employeeId,
+              shiftId: tr.toShiftId,
+              effectiveFrom: req.effectiveFrom,
+              effectiveTo: req.effectiveTo,
+              isActive: true,
+              assignedById: actor.id,
+              assignedByRole: preservedOrigin,
+              notes: `Transferred via approved proposal ${id} by ${actor.category}`,
+            },
+          });
+        }
 
         // Notify PPC and Supervisor users with the mandatory reason
         const recipients = await tx.user.findMany({
@@ -1466,6 +1843,29 @@ export class ShiftsService {
 
       return updated;
     });
+
+    if (decision === 'APPROVED' && this.attendanceReprocessing) {
+      const affectedEmployeeIds = Array.from(
+        new Set([
+          req.employeeId,
+          ...addedEmployeeIds,
+          ...transferredEmployees.map((t) => t.employeeId),
+        ]),
+      );
+      await this.attendanceReprocessing
+        .reprocessConfirmedAssignments({
+          trigger: `CEO_FINAL_APPROVAL:${id}`,
+          actorUserId: actor.id,
+          targets: affectedEmployeeIds.map((employeeId) => ({
+            employeeId,
+            effectiveFrom: req.effectiveFrom,
+            effectiveTo: req.effectiveTo,
+          })),
+        })
+        .catch(() => undefined);
+    }
+
+    return execResult;
   }
 
   async ppcResubmitRejectedRequest(
@@ -1521,6 +1921,12 @@ export class ShiftsService {
     ];
 
     return this.prisma.$transaction(async (tx) => {
+      await this.assertShiftNotBlockedForManagerForwarding(
+        tx,
+        dto.modifiedShiftId,
+        id,
+      );
+
       const updated = await tx.shiftChangeRequest.update({
         where: { id },
         data: {
@@ -1727,7 +2133,7 @@ export class ShiftsService {
       ...existingVersions,
       {
         version: existingVersions.length + 1,
-        stage: 'SUPERVISOR_RESUBMITTED',
+        stage: 'SUPERVISOR_SENT_TO_PPC',
         actorId: actor.id,
         actorUsername: actor.username,
         shiftId: dto.modifiedShiftId,
@@ -1741,8 +2147,7 @@ export class ShiftsService {
       const updated = await tx.shiftChangeRequest.update({
         where: { id },
         data: {
-          workflowKind: ShiftChangeWorkflowKind.MANAGER_TO_HR_EXEC,
-          status: ShiftChangeStatus.PENDING_MANAGER,
+          status: ShiftChangeStatus.PENDING_PPC,
           effectiveFrom,
           effectiveTo,
           managerReviewedById: null,
@@ -1775,7 +2180,7 @@ export class ShiftsService {
       await this.logAudit(tx, {
         entityType: 'ShiftChangeRequest',
         entityId: id,
-        action: 'SUPERVISOR_REASSIGNMENT_RESUBMITTED',
+        action: 'SUPERVISOR_SENT_TO_PPC',
         actor,
         reason: dto.reason.trim(),
         effectiveDate: effectiveFrom,
@@ -1783,6 +2188,276 @@ export class ShiftsService {
       });
 
       return updated;
+    });
+  }
+
+  /**
+   * Shift-specific PPC forwarding guard: blocks forwarding to Department Manager
+   * while temporary Supervisor edit access is active or another Supervisor
+   * change request is awaiting PPC review for the same shift.
+   */
+  private async assertShiftNotBlockedForManagerForwarding(
+    tx: Prisma.TransactionClient,
+    shiftId: string,
+    excludeRequestId?: string,
+  ) {
+    if (tx.shiftAuditLog?.findMany) {
+      const grantLogs = await tx.shiftAuditLog.findMany({
+        where: { entityType: 'SUPERVISOR_EDIT_GRANT' },
+        orderBy: { createdAt: 'desc' },
+        take: 50,
+      });
+      const consumedIds = new Set(
+        grantLogs
+          .filter((l) => l.action === 'SUPERVISOR_EDIT_ACCESS_CONSUMED')
+          .map((l) => l.entityId),
+      );
+      const now = Date.now();
+      const hasActiveGrantOnShift = grantLogs
+        .filter((l) => l.action === 'SUPERVISOR_EDIT_ACCESS_ENABLED')
+        .some((l) => {
+          const val = (l.newValue as Record<string, unknown>) ?? {};
+          if (val.shiftId !== shiftId) return false;
+          const expiresAt = val.expiresAt
+            ? new Date(String(val.expiresAt)).getTime()
+            : null;
+          const isExpired = expiresAt !== null && now > expiresAt;
+          return !isExpired && !consumedIds.has(l.entityId);
+        });
+      if (hasActiveGrantOnShift) {
+        throw new BadRequestException(
+          'Cannot forward this shift while temporary Supervisor assignment-edit access is active',
+        );
+      }
+    }
+
+    if (tx.shiftChangeRequest?.findFirst) {
+      const otherUnresolved = await tx.shiftChangeRequest.findFirst({
+        where: {
+          ...(excludeRequestId ? { id: { not: excludeRequestId } } : {}),
+          requestedShiftId: shiftId,
+          requestedByRole: 'SUPERVISOR',
+          status: ShiftChangeStatus.PENDING_PPC,
+        },
+        select: { id: true },
+      });
+      if (otherUnresolved) {
+        throw new BadRequestException(
+          `Cannot forward this shift while Supervisor request ${otherUnresolved.id} is awaiting PPC review`,
+        );
+      }
+    }
+  }
+
+  async ppcForwardToManager(
+    actor: AuthenticatedUser,
+    id: string,
+    remarks?: string,
+  ) {
+    if (actor.category !== UserCategory.PPC) {
+      throw new ForbiddenException('Only PPC can forward proposals to Department Manager');
+    }
+    const req = await this.prisma.shiftChangeRequest.findUnique({ where: { id } });
+    if (!req) throw new NotFoundException('Shift change request not found');
+    if (req.status !== ShiftChangeStatus.PENDING_PPC) {
+      throw new BadRequestException('Only proposals pending PPC review can be forwarded to Manager');
+    }
+
+    const existingVersions = Array.isArray(req.proposalVersions)
+      ? (req.proposalVersions as Array<Record<string, unknown>>)
+      : [];
+    const latestShiftId =
+      (existingVersions[existingVersions.length - 1]?.shiftId as string | undefined) ??
+      req.requestedShiftId;
+    const nextVersions = [
+      ...existingVersions,
+      {
+        version: existingVersions.length + 1,
+        stage: 'PPC_FORWARDED_TO_MANAGER',
+        actorId: actor.id,
+        actorUsername: actor.username,
+        shiftId: latestShiftId,
+        reason: remarks?.trim() || 'Forwarded by PPC to Department Manager',
+        timestamp: new Date().toISOString(),
+      },
+    ];
+
+    return this.prisma.$transaction(async (tx) => {
+      await this.assertShiftNotBlockedForManagerForwarding(
+        tx,
+        req.requestedShiftId,
+        id,
+      );
+
+      const updated = await tx.shiftChangeRequest.update({
+        where: { id },
+        data: {
+          workflowKind: ShiftChangeWorkflowKind.PPC_TO_MANAGER_HR_EXEC,
+          status: ShiftChangeStatus.PENDING_MANAGER,
+          proposalVersions: nextVersions as never,
+        },
+      });
+
+      await this.logAudit(tx, {
+        entityType: 'ShiftChangeRequest',
+        entityId: id,
+        action: 'PPC_FORWARDED_TO_MANAGER',
+        actor,
+        reason: remarks?.trim() || req.reason,
+        effectiveDate: req.effectiveFrom,
+        newValue: updated,
+      });
+
+      return updated;
+    });
+  }
+
+  async ppcForwardShiftToManager(
+    actor: AuthenticatedUser,
+    shiftId: string,
+    remarks?: string,
+  ) {
+    if (actor.category !== UserCategory.PPC) {
+      throw new ForbiddenException(
+        'Only PPC can forward a shift workflow to Department Manager',
+      );
+    }
+
+    const shift = await this.prisma.shiftDefinition.findUnique({
+      where: { id: shiftId },
+    });
+    if (!shift || !shift.isActive) {
+      throw new NotFoundException('Active shift not found');
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      await this.assertShiftNotBlockedForManagerForwarding(tx, shiftId);
+
+      // If there is already a PENDING_PPC request on this shift, forward it directly
+      if (tx.shiftChangeRequest?.findFirst) {
+        const pendingPpc = await tx.shiftChangeRequest.findFirst({
+          where: {
+            requestedShiftId: shiftId,
+            status: ShiftChangeStatus.PENDING_PPC,
+          },
+          orderBy: { createdAt: 'desc' },
+        });
+        if (pendingPpc) {
+          const existingVersions = Array.isArray(pendingPpc.proposalVersions)
+            ? (pendingPpc.proposalVersions as Array<Record<string, unknown>>)
+            : [];
+          const latestShiftId =
+            (existingVersions[existingVersions.length - 1]?.shiftId as
+              | string
+              | undefined) ?? pendingPpc.requestedShiftId;
+          const nextVersions = [
+            ...existingVersions,
+            {
+              version: existingVersions.length + 1,
+              stage: 'PPC_FORWARDED_TO_MANAGER',
+              actorId: actor.id,
+              actorRole: actor.category,
+              actorUsername: actor.username,
+              shiftId: latestShiftId,
+              reason:
+                remarks?.trim() || 'Forwarded by PPC to Department Manager',
+              timestamp: new Date().toISOString(),
+            },
+          ];
+          const updated = await tx.shiftChangeRequest.update({
+            where: { id: pendingPpc.id },
+            data: {
+              workflowKind: ShiftChangeWorkflowKind.PPC_TO_MANAGER_HR_EXEC,
+              status: ShiftChangeStatus.PENDING_MANAGER,
+              proposalVersions: nextVersions as never,
+            },
+          });
+          await this.logAudit(tx, {
+            entityType: 'ShiftChangeRequest',
+            entityId: pendingPpc.id,
+            action: 'PPC_FORWARDED_TO_MANAGER',
+            actor,
+            reason: remarks?.trim() || pendingPpc.reason,
+            effectiveDate: pendingPpc.effectiveFrom,
+            newValue: updated,
+          });
+          return updated;
+        }
+
+        const alreadyInHierarchy = await tx.shiftChangeRequest.findFirst({
+          where: {
+            requestedShiftId: shiftId,
+            status: {
+              in: [
+                ShiftChangeStatus.PENDING_MANAGER,
+                ShiftChangeStatus.PENDING_HR,
+                ShiftChangeStatus.PENDING_EXECUTIVE,
+              ],
+            },
+          },
+          select: { id: true, status: true },
+        });
+        if (alreadyInHierarchy) {
+          throw new ConflictException(
+            `A proposal for this shift is already in hierarchy review (${alreadyInHierarchy.status})`,
+          );
+        }
+      }
+
+      const activeAssignments = await tx.shiftAssignmentRecord.findMany({
+        where: { shiftId, isActive: true },
+        orderBy: { createdAt: 'asc' },
+      });
+      if (activeAssignments.length === 0) {
+        throw new BadRequestException(
+          'No active employee assignments found on this shift to forward',
+        );
+      }
+
+      const primary = activeAssignments[0];
+      const proposedEmployeeIds = activeAssignments.map((a) => a.employeeId);
+      const reasonText =
+        remarks?.trim() || 'Forwarded by PPC to Department Manager';
+
+      const created = await tx.shiftChangeRequest.create({
+        data: {
+          workflowKind: ShiftChangeWorkflowKind.PPC_TO_MANAGER_HR_EXEC,
+          employeeId: primary.employeeId,
+          currentAssignmentId: primary.id,
+          requestedShiftId: shiftId,
+          effectiveFrom: primary.effectiveFrom,
+          effectiveTo: primary.effectiveTo,
+          requestedById: actor.id,
+          requestedByRole: actor.category,
+          reason: reasonText,
+          status: ShiftChangeStatus.PENDING_MANAGER,
+          proposalVersions: [
+            {
+              version: 1,
+              stage: 'PPC_FORWARDED_TO_MANAGER',
+              actorId: actor.id,
+              actorRole: actor.category,
+              actorUsername: actor.username,
+              shiftId,
+              proposedEmployeeIds,
+              reason: reasonText,
+              timestamp: new Date().toISOString(),
+            },
+          ] as never,
+        },
+      });
+
+      await this.logAudit(tx, {
+        entityType: 'ShiftChangeRequest',
+        entityId: created.id,
+        action: 'PPC_SHIFT_FORWARDED_TO_MANAGER',
+        actor,
+        reason: reasonText,
+        effectiveDate: primary.effectiveFrom,
+        newValue: created,
+      });
+
+      return created;
     });
   }
 

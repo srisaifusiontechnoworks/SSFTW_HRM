@@ -5,12 +5,16 @@ import {
   type AttendanceRecord,
   fetchEmployeeAttendance,
 } from '../api/attendance';
+import { apiClient } from '../api/client';
+import { hierarchyApi } from '../api/hierarchy';
 import {
   type EmployeeActivityItem,
   type EmployeeRecord,
   fetchEmployeeActivity,
   fetchEmployeeById,
+  fetchEmployees,
   fetchMyProfile,
+  updateEmployee,
 } from '../api/employees';
 import {
   type DocumentCategory,
@@ -160,7 +164,12 @@ export function EmployeeProfilePage() {
   }, [activeTab, employee?.id]);
 
   useEffect(() => {
-    if (activeTab !== 'Activity History' || !employee?.id || isSupervisor) {
+    if (
+      activeTab !== 'Activity History' ||
+      !employee?.id ||
+      isSupervisor ||
+      user?.category === 'EMPLOYEE'
+    ) {
       return;
     }
     setActivityLoading(true);
@@ -181,8 +190,9 @@ export function EmployeeProfilePage() {
       return;
     }
     setDocumentsLoading(true);
-    employeeDocumentsApi
-      .list(employee.id)
+    (user?.category === 'EMPLOYEE'
+      ? employeeDocumentsApi.listMine()
+      : employeeDocumentsApi.list(employee.id))
       .then(setDocuments)
       .catch((err: unknown) => {
         const msg =
@@ -203,8 +213,9 @@ export function EmployeeProfilePage() {
     }
     setIdentityLoading(true);
     setUnmasked(null);
-    employeeIdentityApi
-      .getMasked(employee.id)
+    (user?.category === 'EMPLOYEE'
+      ? employeeIdentityApi.getMine()
+      : employeeIdentityApi.getMasked(employee.id))
       .then(setIdentity)
       .catch((err: unknown) => {
         const msg =
@@ -373,7 +384,31 @@ export function EmployeeProfilePage() {
               <Info label="Joining Date" value={employee.hireDate.slice(0, 10)} />
               <Info label="Username" value={employee.user.username} />
               <Info label="Account Status" value={employee.user.status} />
+              <Info
+                label="Assigned HR"
+                value={
+                  employee.assignedHr
+                    ? employee.assignedHr.employee
+                      ? `${employee.assignedHr.employee.firstName} ${employee.assignedHr.employee.lastName} (${employee.assignedHr.employee.employeeCode})`
+                      : employee.assignedHr.username
+                    : 'Unassigned'
+                }
+              />
             </div>
+
+            {(user?.category === 'CEO' || user?.category === 'CIO') && (
+              <AssignedHrEditor
+                employee={employee}
+                onUpdated={(updated) => setEmployee(updated)}
+              />
+            )}
+
+            {user?.category === 'HR' && (
+              <>
+                <BiometricIdentificationSection employeeId={employee.id} />
+                <ReportingStructureSection employeeId={employee.id} />
+              </>
+            )}
 
             {canManageEmployees && employee.user?.id && employee.user.id !== user?.id && (
               <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-4 space-y-3">
@@ -977,11 +1012,16 @@ export function EmployeeProfilePage() {
                                     setDocumentNotice(null);
                                     try {
                                       const blob =
-                                        await employeeDocumentsApi.fetchBlob(
-                                          employee.id,
-                                          doc.id,
-                                          'preview',
-                                        );
+                                        user?.category === 'EMPLOYEE'
+                                          ? await employeeDocumentsApi.fetchMyBlob(
+                                              doc.id,
+                                              'preview',
+                                            )
+                                          : await employeeDocumentsApi.fetchBlob(
+                                              employee.id,
+                                              doc.id,
+                                              'preview',
+                                            );
                                       const url = URL.createObjectURL(blob);
                                       setPreviewDoc({
                                         title: doc.title,
@@ -1006,11 +1046,16 @@ export function EmployeeProfilePage() {
                                     setDocumentNotice(null);
                                     try {
                                       const blob =
-                                        await employeeDocumentsApi.fetchBlob(
-                                          employee.id,
-                                          doc.id,
-                                          'download',
-                                        );
+                                        user?.category === 'EMPLOYEE'
+                                          ? await employeeDocumentsApi.fetchMyBlob(
+                                              doc.id,
+                                              'download',
+                                            )
+                                          : await employeeDocumentsApi.fetchBlob(
+                                              employee.id,
+                                              doc.id,
+                                              'download',
+                                            );
                                       const url = URL.createObjectURL(blob);
                                       const a = document.createElement('a');
                                       a.href = url;
@@ -1272,6 +1317,277 @@ function Info({ label, value }: { label: string; value: string }) {
     <div>
       <div className="text-xs text-zinc-500">{label}</div>
       <div className="mt-0.5 font-medium text-zinc-900">{value}</div>
+    </div>
+  );
+}
+
+function AssignedHrEditor({
+  employee,
+  onUpdated,
+}: {
+  employee: EmployeeRecord;
+  onUpdated: (updated: EmployeeRecord) => void;
+}) {
+  const [hrUsers, setHrUsers] = useState<Array<{ id: string; label: string }>>([]);
+  const [selectedHrId, setSelectedHrId] = useState<string>(
+    employee.assignedHrId ?? '',
+  );
+  const [loadingList, setLoadingList] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState<string | null>(null);
+
+  useEffect(() => {
+    setSelectedHrId(employee.assignedHrId ?? '');
+  }, [employee.assignedHrId]);
+
+  useEffect(() => {
+    let active = true;
+    setLoadingList(true);
+    fetchEmployees({ limit: 100 })
+      .then((res) => {
+        if (!active) return;
+        const activeHrs = res.data
+          .filter(
+            (e) => e.user?.category === 'HR' && e.user?.status === 'ACTIVE',
+          )
+          .map((e) => ({
+            id: e.user.id,
+            label: `${e.firstName} ${e.lastName} (${e.employeeCode})`,
+          }));
+        setHrUsers(activeHrs);
+      })
+      .catch(() => {
+        if (active) setError('Failed to load active HR users');
+      })
+      .finally(() => {
+        if (active) setLoadingList(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleSave = async () => {
+    setSaving(true);
+    setError(null);
+    setSuccess(null);
+    try {
+      const updated = await updateEmployee(employee.id, {
+        assignedHrId: selectedHrId || null,
+      });
+      onUpdated(updated);
+      setSuccess('Assigned HR updated.');
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Failed to update Assigned HR',
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-4 space-y-3">
+      <h3 className="text-sm font-semibold text-zinc-900">
+        Primary Assigned HR (Uninformed Absence Routing)
+      </h3>
+      <div className="flex flex-wrap items-center gap-3">
+        <select
+          aria-label="Assigned HR"
+          value={selectedHrId}
+          disabled={loadingList || saving}
+          onChange={(e) => setSelectedHrId(e.target.value)}
+          className="rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-sm text-zinc-900"
+        >
+          <option value="">Unassigned</option>
+          {hrUsers.map((hr) => (
+            <option key={hr.id} value={hr.id}>
+              {hr.label}
+            </option>
+          ))}
+        </select>
+        <button
+          type="button"
+          onClick={handleSave}
+          disabled={loadingList || saving}
+          className="rounded-md bg-zinc-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-zinc-800 disabled:opacity-50"
+        >
+          {saving ? 'Saving...' : 'Save Assigned HR'}
+        </button>
+      </div>
+      {error && <p className="text-xs text-red-600">{error}</p>}
+      {success && <p className="text-xs text-emerald-700">{success}</p>}
+    </div>
+  );
+}
+
+interface BiometricMappingItem {
+  id: string;
+  serialNumber: string;
+  deviceUserPin: string;
+  isActive: boolean;
+}
+
+function BiometricIdentificationSection({ employeeId }: { employeeId: string }) {
+  const [biometricId, setBiometricId] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState<string | null>(null);
+
+  const loadMapping = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const { data } = await apiClient.get<{
+        mappings: BiometricMappingItem[];
+        currentPin?: string | null;
+      }>(`/biometric/employees/${employeeId}/mappings`);
+      const activePin =
+        data.currentPin ??
+        data.mappings?.find((m) => m.isActive)?.deviceUserPin ??
+        '';
+      setBiometricId(activePin);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Failed to load biometric ID',
+      );
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadMapping();
+  }, [employeeId]);
+
+  const handleSave = async () => {
+    const trimmed = biometricId.trim();
+    if (!trimmed) {
+      setError('Biometric ID is required.');
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    setSuccess(null);
+    try {
+      const { data } = await apiClient.post<BiometricMappingItem>(
+        `/biometric/employees/${employeeId}/mappings`,
+        { deviceUserPin: trimmed },
+      );
+      setBiometricId(data.deviceUserPin ?? trimmed);
+      setSuccess('Biometric ID saved.');
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Failed to save biometric ID',
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-4 space-y-3">
+      <h3 className="text-sm font-semibold text-zinc-900">
+        Biometric Identification
+      </h3>
+      {loading ? (
+        <p className="text-xs text-zinc-500">Loading biometric ID...</p>
+      ) : (
+        <div className="flex flex-wrap items-center gap-2">
+          <label
+            htmlFor="biometric-id-input"
+            className="text-xs font-medium text-zinc-700"
+          >
+            Biometric ID:
+          </label>
+          <input
+            id="biometric-id-input"
+            type="text"
+            aria-label="Biometric ID"
+            placeholder="Enter Biometric ID"
+            value={biometricId}
+            onChange={(e) => setBiometricId(e.target.value)}
+            disabled={saving}
+            className="rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-sm text-zinc-900"
+          />
+          <button
+            type="button"
+            onClick={handleSave}
+            disabled={saving}
+            className="rounded-md bg-zinc-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-zinc-800 disabled:opacity-50"
+          >
+            {saving ? 'Saving...' : 'Save Biometric ID'}
+          </button>
+        </div>
+      )}
+      {error && <p className="text-xs text-red-600">{error}</p>}
+      {success && <p className="text-xs text-emerald-700">{success}</p>}
+    </div>
+  );
+}
+
+function ReportingStructureSection({ employeeId }: { employeeId: string }) {
+  const [reporting, setReporting] = useState<{
+    supervisorUserId: string | null;
+    ppcUserId: string | null;
+    managerUserId: string | null;
+  } | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setError(null);
+    hierarchyApi
+      .getEmployeeReporting(employeeId)
+      .then((res) => {
+        if (active) setReporting(res);
+      })
+      .catch((err) => {
+        if (active) {
+          setError(
+            err instanceof Error
+              ? err.message
+              : 'Failed to load reporting structure',
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [employeeId]);
+
+  return (
+    <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-4 space-y-2">
+      <h3 className="text-sm font-semibold text-zinc-900">
+        Linked Reporting Hierarchy
+      </h3>
+      {loading ? (
+        <p className="text-xs text-zinc-500">Loading reporting structure...</p>
+      ) : error ? (
+        <p className="text-xs text-red-600">{error}</p>
+      ) : (
+        <div className="grid grid-cols-1 gap-2 text-xs text-zinc-700 sm:grid-cols-3">
+          <div>
+            <span className="text-zinc-500">Supervisor ID: </span>
+            <strong>{reporting?.supervisorUserId ?? 'Unassigned'}</strong>
+          </div>
+          <div>
+            <span className="text-zinc-500">Derived PPC ID: </span>
+            <strong>{reporting?.ppcUserId ?? 'Unassigned'}</strong>
+          </div>
+          <div>
+            <span className="text-zinc-500">Derived Manager ID: </span>
+            <strong>{reporting?.managerUserId ?? 'Unassigned'}</strong>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

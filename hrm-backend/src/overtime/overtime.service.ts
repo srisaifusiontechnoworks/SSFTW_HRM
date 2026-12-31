@@ -11,6 +11,7 @@ import {
 } from '../auth/auth.types.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { WorkflowService } from '../workflow/workflow.service.js';
+import { computeIstInterval } from '../common/ist-time.js';
 
 export interface ShiftWindow {
   code: string;
@@ -40,18 +41,7 @@ export function computeOtInterval(
   startTime: string,
   endTime: string,
 ): { startAt: Date; endAt: Date; crossesMidnight: boolean } {
-  const startMin = parseTimeToMinutes(startTime);
-  const endMin = parseTimeToMinutes(endTime);
-  const crossesMidnight = endMin <= startMin;
-  const base = new Date(`${otDateIso}T00:00:00.000Z`);
-  if (Number.isNaN(base.getTime())) {
-    throw new BadRequestException('Invalid otDate');
-  }
-  const startAt = new Date(base.getTime() + startMin * 60_000);
-  const endAt = new Date(
-    base.getTime() + (crossesMidnight ? endMin + 24 * 60 : endMin) * 60_000,
-  );
-  return { startAt, endAt, crossesMidnight };
+  return computeIstInterval(otDateIso, startTime, endTime);
 }
 
 @Injectable()
@@ -142,6 +132,14 @@ export class OvertimeService {
   ) {
     if (user.category !== 'PPC') {
       throw new ForbiddenException('Only PPC can create Planned OT requirements');
+    }
+    const todayIst = new Date().toLocaleDateString('en-CA', {
+      timeZone: 'Asia/Kolkata',
+    });
+    if (dto.otDate.slice(0, 10) < todayIst) {
+      throw new BadRequestException(
+        'Planned OT cannot be created for a previous business date',
+      );
     }
     computeOtInterval(dto.otDate, dto.startTime, dto.endTime);
 
@@ -464,7 +462,14 @@ export class OvertimeService {
 
     const req = await this.prisma.overtimeRequest.findUnique({
       where: { id },
-      include: { assignments: true },
+      include: {
+        assignments: {
+          include: {
+            verifications: { orderBy: { createdAt: 'asc' } },
+            investigations: { orderBy: { createdAt: 'asc' } },
+          },
+        },
+      },
     });
     if (!req) throw new NotFoundException('Overtime request not found');
     if (req.status !== 'PENDING_APPROVAL') {
@@ -684,7 +689,14 @@ export class OvertimeService {
 
     const req = await this.prisma.overtimeRequest.findUnique({
       where: { id },
-      include: { assignments: true },
+      include: {
+        assignments: {
+          include: {
+            verifications: { orderBy: { createdAt: 'asc' } },
+            investigations: { orderBy: { createdAt: 'asc' } },
+          },
+        },
+      },
     });
     if (!req) throw new NotFoundException('Overtime request not found');
     if (req.status !== 'PENDING_APPROVAL') {
@@ -758,7 +770,14 @@ export class OvertimeService {
     }
     const req = await this.prisma.overtimeRequest.findUnique({
       where: { id },
-      include: { assignments: true },
+      include: {
+        assignments: {
+          include: {
+            verifications: { orderBy: { createdAt: 'asc' } },
+            investigations: { orderBy: { createdAt: 'asc' } },
+          },
+        },
+      },
     });
     if (!req) throw new NotFoundException('Overtime request not found');
     if (
@@ -1051,7 +1070,14 @@ export class OvertimeService {
   async getOtWorkflowTimeline(user: AuthenticatedUser, id: string) {
     const req = await this.prisma.overtimeRequest.findUnique({
       where: { id },
-      include: { assignments: true },
+      include: {
+        assignments: {
+          include: {
+            verifications: { orderBy: { createdAt: 'asc' } },
+            investigations: { orderBy: { createdAt: 'asc' } },
+          },
+        },
+      },
     });
     if (!req) throw new NotFoundException('Overtime request not found');
 

@@ -601,5 +601,98 @@ describe('AdvanceService & EarnedSalaryCalculator', () => {
       expect(actOnCurrentStep).not.toHaveBeenCalled();
       expect(reqUpdate).not.toHaveBeenCalled();
     });
+
+    it('applyAdvance fails closed when active SalaryStructure is missing and deducts PF/ESI + due installments + attendance', async () => {
+      const basePrisma = {
+        employee: { findUnique: vi.fn().mockResolvedValue({ id: 'emp-1' }) },
+        advancePolicy: {
+          findFirst: vi.fn().mockResolvedValue({
+            id: 'pol-1',
+            category: 'SALARY_ADVANCE',
+            status: 'APPROVED',
+            isActive: true,
+            maxConcurrentAdvances: 2,
+            salaryComponent: 'NET_SALARY',
+          }),
+        },
+        advanceRequest: {
+          count: vi.fn().mockResolvedValue(0),
+          create: vi.fn(async ({ data }: any) => ({ id: 'adv-new', ...data })),
+        },
+        salaryStructure: { findFirst: vi.fn().mockResolvedValue(null) },
+        $transaction: vi.fn(async (cb: any) => cb(basePrisma)),
+      } as any;
+
+      const svcMissing = new AdvanceService(basePrisma);
+      await expect(
+        svcMissing.applyAdvance(
+          { id: 'u-emp', category: 'EMPLOYEE' } as any,
+          { category: 'SALARY_ADVANCE', requestedAmount: 1000, tenureMonths: 1, reason: 'Medical' },
+        ),
+      ).rejects.toThrow('Active salary structure is required to calculate net salary basis');
+
+      basePrisma.salaryStructure.findFirst.mockResolvedValue({
+        grossSalary: 15000,
+        pfApplicable: true,
+        esiApplicable: true,
+      });
+      basePrisma.advanceInstallment = {
+        findMany: vi.fn().mockResolvedValue([
+          { remainingAmount: 1000, advanceRequest: { category: 'LOAN' } },
+        ]),
+      };
+      basePrisma.attendance = {
+        findMany: vi.fn().mockResolvedValue([
+          { status: 'PRESENT' },
+          { status: 'HALF_DAY' },
+          { status: 'ABSENT' },
+          { status: 'HOLIDAY' },
+        ]),
+      };
+
+      const created = await svcMissing.applyAdvance(
+        { id: 'u-emp', category: 'EMPLOYEE' } as any,
+        { category: 'SALARY_ADVANCE', requestedAmount: 1000, tenureMonths: 1, reason: 'Medical' },
+      );
+      const snap = created.calculationSnap as Record<string, unknown>;
+      expect(Number(created.earnedSalarySnap)).toBeGreaterThan(0);
+      expect(snap.scheduledWorkingDays).toBe(3); // PRESENT + HALF_DAY + ABSENT (HOLIDAY excluded)
+      expect(snap.fullDaysPresent).toBe(1);
+      expect(snap.halfDaysPresent).toBe(1);
+    });
+
+    it('configureRecovery allows HR and CEO only, rejects CIO/EMPLOYEE, and validates fixed rupee cap', async () => {
+      const reqUpdate = vi.fn().mockResolvedValue({ id: 'adv-1' });
+      const prismaMock = {
+        advanceRequest: {
+          findUnique: vi.fn().mockResolvedValue({ id: 'adv-1', calculationSnap: {} }),
+          update: reqUpdate,
+        },
+      } as any;
+
+      const svc = new AdvanceService(prismaMock);
+
+      await expect(
+        svc.configureRecovery({ id: 'u-cio', category: 'CIO' } as any, 'adv-1', {
+          recoveryMode: 'SINGLE_PAYMENT',
+        }),
+      ).rejects.toThrow('Only HR or CEO can configure advance recovery');
+
+      await expect(
+        svc.configureRecovery({ id: 'u-hr', category: 'HR' } as any, 'adv-1', {
+          recoveryMode: 'MONTHLY_INSTALLMENT',
+          maxMonthlyInstallment: -100,
+        }),
+      ).rejects.toThrow('maxMonthlyInstallment must be a finite positive rupee amount');
+
+      await svc.configureRecovery({ id: 'u-hr', category: 'HR' } as any, 'adv-1', {
+        recoveryMode: 'MONTHLY_INSTALLMENT',
+        maxMonthlyInstallment: 2500,
+      });
+      await svc.configureRecovery({ id: 'u-ceo', category: 'CEO' } as any, 'adv-1', {
+        recoveryMode: 'SINGLE_PAYMENT',
+      });
+      expect(reqUpdate).toHaveBeenCalledTimes(2);
+    });
   });
 });

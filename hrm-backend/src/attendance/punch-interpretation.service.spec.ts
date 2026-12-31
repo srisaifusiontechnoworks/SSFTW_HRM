@@ -35,16 +35,19 @@ describe('PunchInterpretationService (Step B)', () => {
   };
 
   it('1. interprets first punch as CHECK_IN, final as CHECK_OUT, and middle as BREAK_PUNCH', () => {
+    const p1 = new Date('2026-12-24T08:50:00+05:30');
+    const p2 = new Date('2026-12-24T13:00:00+05:30');
+    const p3 = new Date('2026-12-24T18:05:00+05:30');
     const res = service.interpretPunchesForShift(resolvedDayContext, [
-      { id: 'p1', punchTimestamp: new Date('2026-12-24T08:50:00.000Z') }, // early check-in
-      { id: 'p2', punchTimestamp: new Date('2026-12-24T13:00:00.000Z') }, // break
-      { id: 'p3', punchTimestamp: new Date('2026-12-24T18:05:00.000Z') }, // check-out
+      { id: 'p1', punchTimestamp: p1 }, // early check-in
+      { id: 'p2', punchTimestamp: p2 }, // break
+      { id: 'p3', punchTimestamp: p3 }, // check-out
     ]);
 
     expect(res.status).toBe('INTERPRETED');
-    expect(res.checkInTimestamp).toBe('2026-12-24T08:50:00.000Z');
-    expect(res.checkOutTimestamp).toBe('2026-12-24T18:05:00.000Z');
-    expect(res.breakPunches).toEqual(['2026-12-24T13:00:00.000Z']);
+    expect(res.checkInTimestamp).toBe(p1.toISOString());
+    expect(res.checkOutTimestamp).toBe(p3.toISOString());
+    expect(res.breakPunches).toEqual([p2.toISOString()]);
     expect(res.flags).toContain('EARLY_CHECK_IN');
     expect(res.missingCheckIn).toBe(false);
     expect(res.missingCheckOut).toBe(false);
@@ -52,8 +55,8 @@ describe('PunchInterpretationService (Step B)', () => {
 
   it('2. flags early check-out for HR review and late check-in', () => {
     const res = service.interpretPunchesForShift(resolvedDayContext, [
-      { id: 'p1', punchTimestamp: new Date('2026-12-24T09:20:00.000Z') }, // late check-in
-      { id: 'p2', punchTimestamp: new Date('2026-12-24T17:15:00.000Z') }, // early check-out
+      { id: 'p1', punchTimestamp: new Date('2026-12-24T09:20:00+05:30') }, // late check-in
+      { id: 'p2', punchTimestamp: new Date('2026-12-24T17:15:00+05:30') }, // early check-out
     ]);
 
     expect(res.flags).toContain('LATE_CHECK_IN');

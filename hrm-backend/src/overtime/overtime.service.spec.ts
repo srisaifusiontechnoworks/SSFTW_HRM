@@ -6,8 +6,8 @@ describe('OvertimeService', () => {
   it('computes cross-midnight OT intervals accurately', () => {
     const res = computeOtInterval('2026-12-22', '18:00', '02:30');
     expect(res.crossesMidnight).toBe(true);
-    expect(res.startAt.toISOString()).toBe('2026-12-22T18:00:00.000Z');
-    expect(res.endAt.toISOString()).toBe('2026-12-23T02:30:00.000Z');
+    expect(res.startAt.toISOString()).toBe('2026-12-22T12:30:00.000Z');
+    expect(res.endAt.toISOString()).toBe('2026-12-22T21:00:00.000Z');
   });
 
   it('restricts OT eligibility changes to CEO, CIO, and HR', async () => {
@@ -106,12 +106,12 @@ describe('OvertimeService', () => {
         findFirst: vi
           .fn()
           .mockResolvedValueOnce({
-            checkIn: new Date('2026-12-22T18:15:00.000Z'),
-            checkOut: new Date('2026-12-22T20:00:00.000Z'),
+            checkIn: new Date('2026-12-22T12:45:00.000Z'),
+            checkOut: new Date('2026-12-22T14:30:00.000Z'),
           })
           .mockResolvedValueOnce({
-            checkIn: new Date('2026-12-22T18:00:00.000Z'),
-            checkOut: new Date('2026-12-22T20:00:00.000Z'),
+            checkIn: new Date('2026-12-22T12:30:00.000Z'),
+            checkOut: new Date('2026-12-22T14:30:00.000Z'),
           }),
       },
       overtimeAssignment: { update: vi.fn() },

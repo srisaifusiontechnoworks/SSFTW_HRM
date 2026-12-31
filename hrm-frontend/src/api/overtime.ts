@@ -18,6 +18,11 @@ export interface OvertimeAssignmentRecord {
   shiftCode: string | null;
   attendanceStatus: string;
   attendanceNotes: string | null;
+  outcome?: string;
+  finalApprovalStatus?: string;
+  scheduledMinutes?: number | null;
+  netEligibleMinutes?: number | null;
+  payableMinutes?: number | null;
 }
 
 export interface OvertimeRequestRecord {
@@ -186,4 +191,96 @@ export const overtimeApi = {
     decision: 'APPROVED' | 'REJECTED',
     remarks?: string,
   ) => apiClient.patch(`/overtime/rates/${id}/review`, { decision, remarks }),
+  listGraceConfigs: () =>
+    apiClient.get<
+      Array<{
+        id: string;
+        graceMinutes: number;
+        effectiveFrom: string;
+        reason: string;
+        createdAt: string;
+      }>
+    >('/overtime/config/grace'),
+  setGraceConfig: (payload: {
+    graceMinutes: number;
+    effectiveFrom: string;
+    reason: string;
+  }) => apiClient.post('/overtime/config/grace', payload),
+  reverifyAssignment: (assignmentId: string) =>
+    apiClient.post(`/overtime/assignments/${assignmentId}/reverify`),
+  investigateAssignment: (
+    assignmentId: string,
+    payload: { decision: 'NET_HOURS' | 'FULL_SCHEDULED' | 'REJECTED'; reason?: string },
+  ) => apiClient.post(`/overtime/assignments/${assignmentId}/investigate`, payload),
+  reviewInvestigation: (
+    assignmentId: string,
+    payload: { decision: 'APPROVED' | 'REJECTED' | 'FULL_OT' | 'WORKED_OT'; remarks?: string },
+  ) =>
+    apiClient.patch(
+      `/overtime/assignments/${assignmentId}/investigation-review`,
+      payload,
+    ),
+  overrideRejection: (
+    assignmentId: string,
+    payload: { decision: 'FULL_OT' | 'WORKED_OT' | 'REJECTED'; justification: string },
+  ) =>
+    apiClient.post(`/overtime/assignments/${assignmentId}/override`, payload),
+  requestAmendment: (
+    requestId: string,
+    payload: {
+      type: 'SCHEDULE_AMENDMENT' | 'CANCELLATION';
+      proposedOtDate?: string;
+      proposedStartTime?: string;
+      proposedEndTime?: string;
+      reason: string;
+    },
+  ) => apiClient.post(`/overtime/requests/${requestId}/amendments`, payload),
+  reviewAmendment: (
+    amendmentId: string,
+    payload: { decision: 'APPROVED' | 'REJECTED'; remarks?: string },
+  ) => apiClient.patch(`/overtime/amendments/${amendmentId}/review`, payload),
+  getDashboardSummary: () =>
+    apiClient.get<{
+      awaitingApproval: number;
+      returnedToSupervisor: number;
+      awaitingVerification: number;
+      missingInOut: number;
+      pendingInvestigationApproval: number;
+      payrollReadyUnconsumed: number;
+      pendingAmendments: number;
+    }>('/overtime/dashboard'),
+  getReconciliation: (params?: { from?: string; to?: string }) =>
+    apiClient.get<{
+      totalPayrollReady: number;
+      consumedCount: number;
+      unconsumedCount: number;
+      totalPayableMinutes: number;
+      consumedMinutes: number;
+      unconsumedMinutes: number;
+      records: any[];
+    }>('/overtime/reconciliation', { params }),
+  getReports: (params?: {
+    from?: string;
+    to?: string;
+    departmentId?: string;
+    employeeId?: string;
+  }) =>
+    apiClient.get<{
+      totalRecords: number;
+      totalScheduledMinutes: number;
+      totalPayableMinutes: number;
+      records: any[];
+    }>('/overtime/reports', { params }),
+  bulkReviewInvestigations: (
+    items: Array<{
+      assignmentId: string;
+      decision: 'APPROVED' | 'REJECTED';
+      remarks?: string;
+    }>,
+  ) => apiClient.post('/overtime/assignments/bulk-review', { items }),
+  simulateEod: (requestIds: string[]) =>
+    apiClient.post<Array<{ requestId: string; ok: boolean; error?: string }>>(
+      '/overtime/uat/simulate-eod',
+      { requestIds },
+    ),
 };

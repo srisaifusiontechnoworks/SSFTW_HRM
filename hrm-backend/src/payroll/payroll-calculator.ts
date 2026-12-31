@@ -4,7 +4,9 @@ export interface PayrollCalculationInput {
   grossSalary: number;
   calendarDays: number;
   paidDays: number;
+  actualDaysWorked?: number;
   otPay: number;
+  lopDays?: number;
   pfApplicable: boolean;
   esiApplicable: boolean;
   loanRecovery: number;
@@ -33,6 +35,7 @@ export interface PayrollCalculationResult {
   grossEarned: number;
   empPf: number;
   empEsi: number;
+  lopDeduction: number;
   loanRecovery: number;
   salaryAdvanceRecovery: number;
   netSalary: number;
@@ -42,6 +45,39 @@ export interface PayrollCalculationResult {
 }
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
+
+export function calculatePerDaySalary(
+  monthlyGrossSalary: number,
+  calendarDaysInMonth: number,
+): number {
+  if (monthlyGrossSalary < 0 || calendarDaysInMonth <= 0) {
+    throw new BadRequestException('Invalid gross salary or calendar days');
+  }
+  return monthlyGrossSalary / calendarDaysInMonth;
+}
+
+export function calculateLopDeduction(
+  perDaySalary: number,
+  lopDays: number,
+): number {
+  if (perDaySalary < 0 || lopDays < 0) {
+    throw new BadRequestException('Invalid per-day salary or LOP days');
+  }
+  const lopDeductionPerDay = perDaySalary / 8;
+  return r2(lopDeductionPerDay * lopDays);
+}
+
+export function calculateOtPayment(
+  perDaySalary: number,
+  approvedOvertimeHours: number,
+  multiplier = 1.5,
+): number {
+  if (perDaySalary < 0 || approvedOvertimeHours < 0 || multiplier < 0) {
+    throw new BadRequestException('Invalid OT calculation inputs');
+  }
+  const otHourlyRate = perDaySalary / 9;
+  return r2(otHourlyRate * multiplier * approvedOvertimeHours);
+}
 
 export function calculatePayroll(
   input: PayrollCalculationInput,
@@ -76,27 +112,38 @@ export function calculatePayroll(
   const otPay = r2(Math.max(0, input.otPay));
   const grossEarned = r2(proratedGross + otPay);
 
-  const pfEsiBasis = r2(proratedGross * (cfg.pfBasisPct / 100));
-  const empPf = input.pfApplicable ? r2(pfEsiBasis * (cfg.empPfPct / 100)) : 0;
+  const statutoryGross =
+    input.actualDaysWorked !== undefined
+      ? r2(
+          input.grossSalary *
+            Math.min(1, Math.max(0, input.actualDaysWorked) / input.calendarDays),
+        )
+      : proratedGross;
+  const pfEsiBasis = r2(statutoryGross * (cfg.pfBasisPct / 100));
+  const pfWage = Math.min(pfEsiBasis, 25000);
+  const empPf = input.pfApplicable ? r2(pfWage * (cfg.empPfPct / 100)) : 0;
   const emprEps = input.pfApplicable
-    ? r2(pfEsiBasis * (cfg.emprEpsPct / 100))
+    ? r2(pfWage * (cfg.emprEpsPct / 100))
     : 0;
   const emprEpf = input.pfApplicable
-    ? r2(pfEsiBasis * (cfg.emprEpfPct / 100))
+    ? r2(pfWage * (cfg.emprEpfPct / 100))
     : 0;
 
   const esiEligible =
-    input.esiApplicable && input.grossSalary < cfg.esiThreshold;
-  const empEsi = esiEligible ? r2(pfEsiBasis * (cfg.empEsiPct / 100)) : 0;
-  const emprEsi = esiEligible ? r2(pfEsiBasis * (cfg.emprEsiPct / 100)) : 0;
+    input.esiApplicable && statutoryGross < cfg.esiThreshold;
+  const empEsi = esiEligible ? r2(statutoryGross * (cfg.empEsiPct / 100)) : 0;
+  const emprEsi = esiEligible ? r2(statutoryGross * (cfg.emprEsiPct / 100)) : 0;
 
   const loanRecovery = r2(Math.max(0, input.loanRecovery));
   const salaryAdvanceRecovery = r2(Math.max(0, input.salaryAdvanceRecovery));
 
+  const perDaySalary = calculatePerDaySalary(input.grossSalary, input.calendarDays);
+  const lopDeduction = calculateLopDeduction(perDaySalary, input.lopDays ?? 0);
+
   const totalDeductions = r2(
-    empPf + empEsi + loanRecovery + salaryAdvanceRecovery,
+    empPf + empEsi + lopDeduction + loanRecovery + salaryAdvanceRecovery,
   );
-  const netSalary = r2(Math.max(0, grossEarned - totalDeductions));
+  const netSalary = Math.round(Math.max(0, grossEarned - totalDeductions));
 
   return {
     basicEarned,
@@ -107,6 +154,7 @@ export function calculatePayroll(
     grossEarned,
     empPf,
     empEsi,
+    lopDeduction,
     loanRecovery,
     salaryAdvanceRecovery,
     netSalary,

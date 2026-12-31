@@ -323,4 +323,66 @@ describe('AttendanceModule (Ingestion, Service, Audit, CSV)', () => {
       attendanceService.checkOut({ employeeId: 'emp-hr' }, supervisor),
     ).rejects.toThrow(ForbiddenException);
   });
+
+  it('allows authorized HR user to record manual check-in and check-out with MANUAL source and AuditLog', async () => {
+    const hrActor = {
+      id: 'user-hr-1',
+      username: 'EMP-HR-1',
+      category: UserCategory.HR,
+    } as never;
+    const empActor = {
+      id: 'user-emp-1',
+      username: 'EMP-1001',
+      category: UserCategory.EMPLOYEE,
+    } as never;
+
+    await expect(
+      attendanceService.checkIn(
+        { employeeId: 'emp-1', punchTime: '2026-12-26T09:05:00.000Z' },
+        empActor,
+      ),
+    ).rejects.toThrow(ForbiddenException);
+
+    await expect(
+      attendanceService.checkIn(
+        { employeeId: 'emp-1', punchTime: 'not-a-date' },
+        hrActor,
+      ),
+    ).rejects.toThrow(BadRequestException);
+
+    const checkInRes = await attendanceService.checkIn(
+      {
+        employeeId: 'emp-1',
+        punchTime: '2026-12-26T09:05:00.000Z',
+        notes: 'HR manual entry',
+      },
+      hrActor,
+    );
+    expect(checkInRes.punch.punchType).toBe(PunchType.CHECK_IN);
+    expect(checkInRes.punch.source).toBe(PunchSource.MANUAL);
+    expect(prismaMock.auditLog.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          userId: 'user-hr-1',
+          action: 'HR_MANUAL_PUNCH',
+        }),
+      }),
+    );
+
+    prismaMock.attendance.findUnique.mockResolvedValueOnce({
+      id: 'att-1',
+      employeeId: 'emp-1',
+      checkIn: new Date('2026-12-26T09:05:00.000Z'),
+      checkOut: null,
+    });
+    const checkOutRes = await attendanceService.checkOut(
+      {
+        employeeId: 'emp-1',
+        punchTime: '2026-12-26T18:05:00.000Z',
+      },
+      hrActor,
+    );
+    expect(checkOutRes.punch.punchType).toBe(PunchType.CHECK_OUT);
+    expect(checkOutRes.punch.source).toBe(PunchSource.MANUAL);
+  });
 });

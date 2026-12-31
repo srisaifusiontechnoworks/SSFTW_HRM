@@ -104,7 +104,9 @@ export function AttendanceLedgerSection({
             <thead className="border-b border-zinc-200 text-zinc-500">
               <tr>
                 <th className="py-2 pr-3">Employee</th>
+                <th className="py-2 pr-3">Shift</th>
                 <th className="py-2 pr-3">Status</th>
+                <th className="py-2 pr-3">Late Difference</th>
                 <th className="py-2 pr-3">Calendar</th>
                 <th className="py-2 pr-3">Work (min)</th>
                 <th className="py-2 pr-3">Verified / Lock</th>
@@ -112,22 +114,39 @@ export function AttendanceLedgerSection({
               </tr>
             </thead>
             <tbody className="divide-y divide-zinc-100">
-              {rows.map((r) => (
-                <tr key={String(r.employeeId)}>
-                  <td className="py-2 pr-3 font-medium">
-                    {String(r.employeeCode)} — {String(r.employeeName)}
-                  </td>
-                  <td className="py-2 pr-3">{String(r.status)}</td>
-                  <td className="py-2 pr-3">{String(r.calendarContext)}</td>
-                  <td className="py-2 pr-3">
-                    {String(r.actualWorkingMinutes)} / {String(r.scheduledMinutes)}
-                  </td>
-                  <td className="py-2 pr-3">
-                    {String(r.verificationStatus)} / {String(r.lockStatus)}
-                  </td>
-                  <td className="py-2 pr-3">v{String(r.version)}</td>
-                </tr>
-              ))}
+              {rows.map((r) => {
+                const lateMin =
+                  typeof r.lateCheckInMinutes === 'number' ? r.lateCheckInMinutes : null;
+                const shiftLabel = r.shiftCode
+                  ? `${String(r.shiftCode)}${r.scheduledStart ? ` (${String(r.scheduledStart)})` : ''}`
+                  : '—';
+                return (
+                  <tr key={String(r.employeeId)}>
+                    <td className="py-2 pr-3 font-medium">
+                      {String(r.employeeCode)} — {String(r.employeeName)}
+                    </td>
+                    <td className="py-2 pr-3 text-zinc-700">{shiftLabel}</td>
+                    <td className="py-2 pr-3">{String(r.status)}</td>
+                    <td className="py-2 pr-3">
+                      {lateMin === null ? (
+                        <span className="text-zinc-400">—</span>
+                      ) : lateMin > 0 ? (
+                        <span className="font-medium text-amber-700">{lateMin} min</span>
+                      ) : (
+                        <span className="text-emerald-700">0 min</span>
+                      )}
+                    </td>
+                    <td className="py-2 pr-3">{String(r.calendarContext)}</td>
+                    <td className="py-2 pr-3">
+                      {String(r.actualWorkingMinutes)} / {String(r.scheduledMinutes)}
+                    </td>
+                    <td className="py-2 pr-3">
+                      {String(r.verificationStatus)} / {String(r.lockStatus)}
+                    </td>
+                    <td className="py-2 pr-3">v{String(r.version)}</td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>

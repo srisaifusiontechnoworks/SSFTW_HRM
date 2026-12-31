@@ -1,4 +1,5 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
+import { BUSINESS_TIMEZONE, computeIstInterval } from '../common/ist-time.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 
 export type ShiftResolutionStatus = 'RESOLVED' | 'UNASSIGNED' | 'AMBIGUOUS';
@@ -33,20 +34,20 @@ export interface ResolvedShiftContext {
   } | null;
 }
 
-function normalizeUtcDate(d: Date): Date {
-  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
-}
-
 function addUtcDays(d: Date, days: number): Date {
   const next = new Date(d);
   next.setUTCDate(next.getUTCDate() + days);
   return next;
 }
 
-function formatUtcHHMM(d: Date): string {
-  const hh = String(d.getUTCHours()).padStart(2, '0');
-  const mm = String(d.getUTCMinutes()).padStart(2, '0');
-  return `${hh}:${mm}`;
+function getIstDateOnly(d: Date): Date {
+  const istIso = new Intl.DateTimeFormat('en-CA', {
+    timeZone: BUSINESS_TIMEZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(d);
+  return new Date(`${istIso}T00:00:00.000Z`);
 }
 
 @Injectable()
@@ -71,26 +72,29 @@ export class ShiftResolutionService {
       throw new NotFoundException(`Employee ${employeeId} not found`);
     }
 
-    const punchDate = normalizeUtcDate(punchTimestamp);
+    const punchDate = getIstDateOnly(punchTimestamp);
     const previousDate = addUtcDays(punchDate, -1);
-    const punchHHMM = formatUtcHHMM(punchTimestamp);
+    const previousDateIso = previousDate.toISOString().slice(0, 10);
 
-    // Check if punch belongs to an overnight shift that started on previousDate
+    // Check if punch belongs to an overnight shift that started on previousDate (IST)
     const prevCandidate = await this.resolveForWorkDate(employeeId, previousDate);
-    if (
-      prevCandidate.status === 'RESOLVED' &&
-      prevCandidate.shift?.isOvernight &&
-      punchHHMM <= prevCandidate.shift.endTime
-    ) {
-      return {
-        status: 'RESOLVED',
-        employee,
-        originalTimestamp: punchTimestamp,
-        workDate: previousDate,
-        assignmentSource: prevCandidate.assignmentSource,
-        assignment: prevCandidate.assignment,
-        shift: prevCandidate.shift,
-      };
+    if (prevCandidate.status === 'RESOLVED' && prevCandidate.shift?.isOvernight) {
+      const { startAt, endAt } = computeIstInterval(
+        previousDateIso,
+        prevCandidate.shift.startTime,
+        prevCandidate.shift.endTime,
+      );
+      if (punchTimestamp.getTime() >= startAt.getTime() && punchTimestamp.getTime() <= endAt.getTime()) {
+        return {
+          status: 'RESOLVED',
+          employee,
+          originalTimestamp: punchTimestamp,
+          workDate: previousDate,
+          assignmentSource: prevCandidate.assignmentSource,
+          assignment: prevCandidate.assignment,
+          shift: prevCandidate.shift,
+        };
+      }
     }
 
     const currentCandidate = await this.resolveForWorkDate(employeeId, punchDate);

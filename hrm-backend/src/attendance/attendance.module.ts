@@ -5,6 +5,7 @@ import { AttendanceController } from './attendance.controller.js';
 import { AttendanceCalculationService } from './attendance-calculation.service.js';
 import { AttendanceIngestionService } from './attendance-ingestion.service.js';
 import { AttendanceLedgerService } from './attendance-ledger.service.js';
+import { AttendanceReprocessingService } from './attendance-reprocessing.service.js';
 import { AttendanceReportsService } from './attendance-reports.service.js';
 import { AttendanceRequestService } from './attendance-request.service.js';
 import { AttendanceService } from './attendance.service.js';
@@ -22,6 +23,7 @@ import { SundayWorkService } from './sunday-work.service.js';
     AttendanceCalculationService,
     AttendanceIngestionService,
     AttendanceLedgerService,
+    AttendanceReprocessingService,
     AttendanceReportsService,
     AttendanceRequestService,
     AttendanceService,
@@ -36,6 +38,7 @@ import { SundayWorkService } from './sunday-work.service.js';
     AttendanceCalculationService,
     AttendanceIngestionService,
     AttendanceLedgerService,
+    AttendanceReprocessingService,
     AttendanceReportsService,
     AttendanceRequestService,
     AttendanceService,

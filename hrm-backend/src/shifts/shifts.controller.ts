@@ -186,6 +186,24 @@ export class ShiftsController {
     );
   }
 
+  @Post('change-requests/:id/save-adjustment')
+  @Permissions('shift:read')
+  saveProposalAdjustment(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body()
+    dto: {
+      modifiedShiftId: string;
+      proposedEmployeeIds?: string[];
+      addedEmployeeIds?: string[];
+      removedEmployeeIds?: string[];
+      transferredEmployees?: Array<{ employeeId: string; toShiftId: string }>;
+      reason: string;
+    },
+  ) {
+    return this.shiftsService.saveProposalAdjustment(user, id, dto);
+  }
+
   @Patch('change-requests/:id/ppc-approve')
   @Permissions('shift:approve')
   ppcApproveChangeRequest(
@@ -334,6 +352,30 @@ export class ShiftsController {
     },
   ) {
     return this.shiftsService.enableSupervisorEditAccess(user, id, dto);
+  }
+
+  @Post('change-requests/:id/ppc-forward-to-manager')
+  @Permissions('shift:approve')
+  ppcForwardToManager(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto?: { remarks?: string },
+  ) {
+    return this.shiftsService.ppcForwardToManager(user, id, dto?.remarks);
+  }
+
+  @Post(':shiftId/forward-to-manager')
+  @Permissions('shift:approve')
+  ppcForwardShiftToManager(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('shiftId') shiftId: string,
+    @Body() dto?: { remarks?: string },
+  ) {
+    return this.shiftsService.ppcForwardShiftToManager(
+      user,
+      shiftId,
+      dto?.remarks,
+    );
   }
 
   @Post('change-requests/:id/supervisor-resubmit')

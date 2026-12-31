@@ -8,6 +8,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
+import { hierarchyApi } from '../api/hierarchy';
 import {
   type Department,
   type Designation,
@@ -60,7 +61,50 @@ export function CreateEmployeePage() {
   const [designations, setDesignations] = useState<Designation[]>([]);
   const [roles, setRoles] = useState<SystemRoleOption[]>([]);
   const [roleCode, setRoleCode] = useState('EMPLOYEE_SELF_SERVICE');
+  const [managerEmployeeId, setManagerEmployeeId] = useState('');
+  const [assignedHrId, setAssignedHrId] = useState('');
+  const [reportsToHr, setReportsToHr] = useState(false);
+  const [eligibleManagers, setEligibleManagers] = useState<
+    Array<{
+      id: string;
+      employeeCode: string;
+      firstName: string;
+      lastName: string;
+      assignedHrId: string | null;
+    }>
+  >([]);
+  const [eligibleHrUsers, setEligibleHrUsers] = useState<
+    Array<{ id: string; email: string; username: string }>
+  >([]);
+  const [biometricPin, setBiometricPin] = useState('');
+  const [employeeCode, setEmployeeCode] = useState('');
+  const [username, setUsername] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (!departmentId || !designationId) {
+      setReportsToHr(false);
+      setEligibleManagers([]);
+      setEligibleHrUsers([]);
+      setManagerEmployeeId('');
+      setAssignedHrId('');
+      return;
+    }
+    void hierarchyApi
+      .getPermittedAuthorities(departmentId, designationId)
+      .then((res) => {
+        setReportsToHr(res.reportsToHr);
+        setEligibleManagers(res.eligibleManagers);
+        setEligibleHrUsers(res.eligibleHrUsers);
+        setManagerEmployeeId(res.eligibleManagers[0]?.id ?? '');
+        setAssignedHrId(res.eligibleHrUsers[0]?.id ?? '');
+      })
+      .catch(() => {
+        setReportsToHr(false);
+        setEligibleManagers([]);
+        setEligibleHrUsers([]);
+      });
+  }, [departmentId, designationId]);
 
   useEffect(() => {
     fetchSystemRoles()
@@ -182,8 +226,13 @@ export function CreateEmployeePage() {
         employmentType,
         employmentStatus,
         roleCode,
+        ...(employeeCode.trim() ? { employeeCode: employeeCode.trim() } : {}),
+        ...(username.trim() ? { username: username.trim() } : {}),
         guardians: guardians.length > 0 ? guardians : undefined,
-      });
+        ...(managerEmployeeId ? { managerEmployeeId } : {}),
+        ...(reportsToHr ? { reportsToHr: true, assignedHrId: assignedHrId || undefined } : {}),
+        ...(biometricPin.trim() ? { biometricPin: biometricPin.trim() } : {}),
+      } as Parameters<typeof createEmployee>[0]);
 
       setCreatedResult({
         employeeId: res.employee.id,
@@ -466,6 +515,74 @@ export function CreateEmployeePage() {
                   </option>
                 ))}
               </select>
+            </Field>
+            {reportsToHr ? (
+              <Field label="Direct HR Representative *">
+                <select
+                  value={assignedHrId}
+                  onChange={(e) => setAssignedHrId(e.target.value)}
+                  className="w-full rounded-md border border-zinc-300 px-3 py-2 text-sm"
+                >
+                  <option value="">Select HR Representative</option>
+                  {eligibleHrUsers.map((hr) => (
+                    <option key={hr.id} value={hr.id}>
+                      {hr.username} ({hr.email})
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            ) : eligibleManagers.length > 0 ? (
+              <Field label="Formal Reporting Authority *">
+                <select
+                  value={managerEmployeeId}
+                  onChange={(e) => setManagerEmployeeId(e.target.value)}
+                  className="w-full rounded-md border border-zinc-300 px-3 py-2 text-sm"
+                >
+                  <option value="">Select Reporting Authority</option>
+                  {eligibleManagers.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.employeeCode} — {m.firstName} {m.lastName}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            ) : departmentId && designationId ? (
+              <Field label="Formal Reporting Authority">
+                <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                  No reporting rules or eligible authorities configured for this designation.{' '}
+                  <Link to="/hierarchy" className="font-semibold underline">
+                    Configure in Hierarchy
+                  </Link>
+                </div>
+              </Field>
+            ) : null}
+            <Field label="Employee ID *">
+              <input
+                type="text"
+                required
+                value={employeeCode}
+                onChange={(e) => setEmployeeCode(e.target.value)}
+                placeholder="e.g. EMP-1001"
+                className="w-full rounded-md border border-zinc-300 px-3 py-2 text-sm"
+              />
+            </Field>
+            <Field label="Username (Optional)">
+              <input
+                type="text"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                placeholder="Optional — defaults to Employee ID if blank"
+                className="w-full rounded-md border border-zinc-300 px-3 py-2 text-sm"
+              />
+            </Field>
+            <Field label="Biometric Device PIN">
+              <input
+                type="text"
+                value={biometricPin}
+                onChange={(e) => setBiometricPin(e.target.value)}
+                placeholder="Optional device PIN (not Employee Code)"
+                className="w-full rounded-md border border-zinc-300 px-3 py-2 text-sm"
+              />
             </Field>
             <Field label="Employment Type">
               <select

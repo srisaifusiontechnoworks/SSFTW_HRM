@@ -7,10 +7,13 @@ import { NAV_ITEMS } from './components/layout/Sidebar';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { I18nProvider } from './i18n/I18nContext';
 import { AttendancePage } from './pages/AttendancePage';
+import { CEOAttendancePage } from './pages/ceo/attendance/CEOAttendancePage';
 import { ShiftManagementPage } from './pages/ShiftManagementPage';
+import { CEOShiftManagementPage } from './pages/ceo/shifts/CEOShiftManagementPage';
 import { EmployeeShiftsPage } from './pages/employee/shifts/EmployeeShiftsPage';
 import { CreateEmployeePage } from './pages/CreateEmployeePage';
 import { DashboardPage } from './pages/DashboardPage';
+import { CEODashboardPage } from './pages/ceo/dashboard/CEODashboardPage';
 import { DepartmentsPage } from './pages/DepartmentsPage';
 import { DesignationsPage } from './pages/DesignationsPage';
 import { EmployeeAttendancePage } from './pages/employee/attendance/EmployeeAttendancePage';
@@ -22,19 +25,28 @@ import { EmployeeAdvancePage } from './pages/employee/advance/EmployeeAdvancePag
 import { EmployeePayrollPage } from './pages/employee/payroll/EmployeePayrollPage';
 import { HRPayrollPage } from './pages/hr/payroll/HRPayrollPage';
 import { CEOPayrollPage } from './pages/ceo/payroll/CEOPayrollPage';
+import { HierarchyPage } from './pages/hierarchy/HierarchyPage';
+import { ManagerPayrollPage } from './pages/manager/payroll/ManagerPayrollPage';
+import { SupervisorPayrollPage } from './pages/supervisor/payroll/SupervisorPayrollPage';
+import { PPCPayrollPage } from './pages/ppc/payroll/PPCPayrollPage';
 
 function PayrollRoleDispatcher() {
   const { user } = useAuth();
   if (user?.category === 'HR') return <HRPayrollPage />;
   if (user?.category === 'CEO' || user?.category === 'CIO') return <CEOPayrollPage />;
+  if (user?.category === 'MANAGER') return <ManagerPayrollPage />;
+  if (user?.category === 'SUPERVISOR') return <SupervisorPayrollPage />;
+  if (user?.category === 'PPC') return <PPCPayrollPage />;
   if (user?.category === 'EMPLOYEE') return <EmployeePayrollPage />;
   return <Navigate to="/dashboard" replace />;
 }
 import { ManagerAdvancePage } from './pages/manager/advance/ManagerAdvancePage';
 import { ManagerOvertimePage } from './pages/manager/overtime/ManagerOvertimePage';
 import { EmployeeProfilePage } from './pages/EmployeeProfilePage';
+import { UnifiedMyProfilePage } from './pages/UnifiedMyProfilePage';
 import { EmployeeSettingsPage } from './pages/employee/settings/EmployeeSettingsPage';
 import { EmployeesPage } from './pages/EmployeesPage';
+import { CEOEmployeePage } from './pages/ceo/employees/CEOEmployeePage';
 import { RoleRoute } from './components/auth/RoleRoute';
 import { LeaveRoleDispatcher } from './pages/leave/LeaveRoleDispatcher';
 import { OvertimeRoleDispatcher } from './pages/overtime/OvertimeRoleDispatcher';
@@ -50,6 +62,22 @@ import { SupervisorMachinesPage } from './pages/supervisor/requests/SupervisorMa
 import { SupervisorProductionPage } from './pages/supervisor/requests/SupervisorProductionPage';
 import { SupervisorTeamPage } from './pages/supervisor/team/SupervisorTeamPage';
 
+function DashboardRouteDispatcher() {
+  const { user } = useAuth();
+  if (user?.category === 'CEO') {
+    return <CEODashboardPage />;
+  }
+  return <DashboardPage />;
+}
+
+function AttendanceRouteDispatcher() {
+  const { user } = useAuth();
+  if (user?.category === 'CEO') {
+    return <CEOAttendancePage />;
+  }
+  return <AttendancePage />;
+}
+
 function ShiftsRouteDispatcher() {
   const { user } = useAuth();
   if (user?.category === 'PPC') {
@@ -60,6 +88,9 @@ function ShiftsRouteDispatcher() {
   }
   if (user?.category === 'MANAGER') {
     return <Navigate to="/manager/shifts" replace />;
+  }
+  if (user?.category === 'CEO') {
+    return <CEOShiftManagementPage />;
   }
   return <ShiftManagementPage />;
 }
@@ -74,7 +105,7 @@ export function App() {
           <Route path="/employee" element={<EmployeeLayout />}>
             <Route index element={<Navigate to="/employee/dashboard" replace />} />
             <Route path="dashboard" element={<EmployeeDashboardPage />} />
-            <Route path="profile" element={<EmployeeProfilePage />} />
+            <Route path="profile" element={<UnifiedMyProfilePage />} />
             <Route path="attendance" element={<EmployeeAttendancePage />} />
             <Route
               path="leave"
@@ -179,10 +210,11 @@ export function App() {
             <Route path="production" element={<SupervisorProductionPage />} />
             <Route path="machines" element={<SupervisorMachinesPage />} />
             <Route path="issues" element={<SupervisorIssuesPage />} />
+            <Route path="profile" element={<UnifiedMyProfilePage />} />
             <Route path="settings" element={<EmployeeSettingsPage />} />
           </Route>
           <Route element={<AppLayout />}>
-            <Route path="/" element={<DashboardPage />} />
+            <Route path="/" element={<DashboardRouteDispatcher />} />
             <Route
               element={
                 <RoleRoute allowedCategories={['HR', 'CEO', 'CIO']}>
@@ -191,11 +223,19 @@ export function App() {
               }
             >
               <Route path="/employees" element={<EmployeesPage />} />
+              <Route
+                path="/ceo/employees"
+                element={
+                  <RoleRoute allowedCategories={['CEO']}>
+                    <CEOEmployeePage />
+                  </RoleRoute>
+                }
+              />
               <Route path="/employees/new" element={<CreateEmployeePage />} />
               <Route path="/employees/:id" element={<EmployeeProfilePage />} />
               <Route path="/departments" element={<DepartmentsPage />} />
               <Route path="/designations" element={<DesignationsPage />} />
-              <Route path="/attendance" element={<AttendancePage />} />
+              <Route path="/attendance" element={<AttendanceRouteDispatcher />} />
             </Route>
             <Route
               element={
@@ -209,10 +249,12 @@ export function App() {
                     'CIO',
                   ]}
                 >
-                  <AppLayout />
+                  <Outlet />
                 </RoleRoute>
               }
             >
+              <Route path="/settings" element={<EmployeeSettingsPage />} />
+              <Route path="/my-profile" element={<UnifiedMyProfilePage />} />
               <Route path="/shifts" element={<ShiftsRouteDispatcher />} />
               <Route path="/ppc/shifts" element={<ShiftManagementPage />} />
             </Route>
@@ -342,6 +384,14 @@ export function App() {
             element={
               <RoleRoute allowedCategories={['CEO', 'CIO']}>
                 <CEOPayrollPage />
+              </RoleRoute>
+            }
+          />
+          <Route
+            path="/hierarchy"
+            element={
+              <RoleRoute allowedCategories={['CEO', 'CIO', 'HR', 'MANAGER', 'PPC', 'SUPERVISOR']}>
+                <HierarchyPage />
               </RoleRoute>
             }
           />
