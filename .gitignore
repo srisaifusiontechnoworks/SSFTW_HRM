@@ -64,3 +64,5 @@ hrm_db_before_leave_integration.dump
 
 # Local database backups
 *.dump
+.vercel
+.env*.local
