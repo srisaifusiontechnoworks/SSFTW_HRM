@@ -1,0 +1,15 @@
+# Use this workspace to collaborate
+workspace:
+  id: 2d5dc590-b09f-4db6-8b16-574f5ba178db
+
+localResources:
+  collections: []
+  environments:
+    - ../hrm-backend/docs/postman/SSFTW HRM - Leave Management
+      Local.environment.yaml
+
+# Each entry here maps a local resource to one or more corresponding objects in Postman Cloud
+
+cloudResources:
+  collections:
+    ../postman/collections/SSFTW HRM - Leave Management API (Stage 7): 448e6605-25b2-4b3b-8027-a9c71415d437

@@ -1,0 +1,36 @@
+name: SSFTW HRM - Leave Management Local
+values:
+  - key: baseUrl
+    value: 'http://localhost:3000'
+  - key: employeeUsername
+    value: <EMPLOYEE_USERNAME>
+  - key: employeePassword
+    value: <EMPLOYEE_PASSWORD>
+  - key: employeeToken
+    value: ''
+  - key: supervisorUsername
+    value: <SUPERVISOR_USERNAME>
+  - key: supervisorPassword
+    value: <SUPERVISOR_PASSWORD>
+  - key: supervisorToken
+    value: ''
+  - key: hrUsername
+    value: <HR_USERNAME>
+  - key: hrPassword
+    value: <HR_PASSWORD>
+  - key: hrToken
+    value: ''
+  - key: ceoUsername
+    value: <CEO_USERNAME>
+  - key: ceoPassword
+    value: <CEO_PASSWORD>
+  - key: ceoToken
+    value: ''
+  - key: employeeId
+    value: <EMPLOYEE_ID>
+  - key: supervisorUserId
+    value: <SUPERVISOR_USER_ID>
+  - key: leaveRequestId
+    value: ''
+  - key: cancellationId
+    value: ''

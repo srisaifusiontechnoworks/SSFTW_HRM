@@ -1,0 +1,8 @@
+$kind: collection
+auth:
+  - id: fecff19c-28b0-4feb-9830-6efda2489247
+    type: bearer
+    name: bearer auth
+    credentials:
+      token: "{{hrToken}}"
+order: 4000

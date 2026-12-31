@@ -1,0 +1,20 @@
+@import "tailwindcss";
+
+:root {
+  --d11-brand-primary: #182230;
+  --d11-brand-accent: #EAB308;
+  --d11-bg-page: #FAFAFA;
+  --d11-bg-surface: #FFFFFF;
+  --d11-text-secondary: #64748B;
+  --d11-text-muted: #94A3B8;
+  --d11-border: #E5EAF0;
+  --d11-surface-hover: #F1F5F9;
+  --d11-focus: #2563EB;
+}
+
+@layer base {
+  body {
+    @apply bg-[#FAFAFA] text-[#182230] antialiased;
+    font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+}

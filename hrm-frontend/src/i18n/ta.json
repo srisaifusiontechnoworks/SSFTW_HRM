@@ -1,0 +1,48 @@
+{
+  "app": {
+    "name": "SSFTW HRM",
+    "loading": "ஏற்றுகிறது...",
+    "save": "சேமி",
+    "cancel": "ரத்து செய்",
+    "submit": "சமர்ப்பி",
+    "search": "தேடு",
+    "noData": "பதிவுகள் இல்லை",
+    "error": "ஏதோ தவறு ஏற்பட்டது",
+    "language": "மொழி"
+  },
+  "auth": {
+    "loginTitle": "SSFTW HRM இல் உள்நுழைக",
+    "username": "பயனர்பெயர்",
+    "password": "கடவுச்சொல்",
+    "signIn": "உள்நுழை",
+    "signingIn": "உள்நுழைகிறது...",
+    "logout": "வெளியேறு",
+    "invalidCredentials": "தவறான பயனர்பெயர் அல்லது கடவுச்சொல்"
+  },
+  "nav": {
+    "dashboard": "முகப்பு",
+    "employees": "ஊழியர்கள்",
+    "departments": "துறைகள்",
+    "designations": "பதவிகள்",
+    "shifts": "ஷிப்டுகள்",
+    "attendance": "வருகைப் பதிவு",
+    "leave": "விடுப்பு மேலாண்மை",
+    "overtime": "கூடுதல் நேரம்",
+    "advances": "முன்பணம்",
+    "payroll": "சம்பளம்",
+    "statutory": "சட்டப்பூர்வ",
+    "foodManagement": "உணவு மேலாண்மை",
+    "reports": "அறிக்கைகள்",
+    "settings": "அமைப்புகள்"
+  },
+  "dashboard": {
+    "welcome": "நல்வரவு",
+    "employeeSummary": "எனது விடுப்பு & வருகை",
+    "applyLeave": "விடுப்பு விண்ணப்பிக்க",
+    "myRequests": "எனது விடுப்பு விண்ணப்பங்கள்",
+    "pendingApprovals": "நிலுவையில் உள்ள ஒப்புதல்கள்",
+    "teamOverview": "குழு சுருக்கம்",
+    "hrOverview": "HR சுருக்கம்",
+    "ceoOverview": "நிறுவன சுருக்கம்"
+  }
+}

@@ -1,0 +1,48 @@
+{
+  "app": {
+    "name": "SSFTW HRM",
+    "loading": "Loading...",
+    "save": "Save",
+    "cancel": "Cancel",
+    "submit": "Submit",
+    "search": "Search",
+    "noData": "No records found",
+    "error": "Something went wrong",
+    "language": "Language"
+  },
+  "auth": {
+    "loginTitle": "Sign in to SSFTW HRM",
+    "username": "Username",
+    "password": "Password",
+    "signIn": "Sign In",
+    "signingIn": "Signing in...",
+    "logout": "Sign Out",
+    "invalidCredentials": "Invalid username or password"
+  },
+  "nav": {
+    "dashboard": "Dashboard",
+    "employees": "Employees",
+    "departments": "Departments",
+    "designations": "Designations",
+    "shifts": "Shifts",
+    "attendance": "Attendance",
+    "leave": "Leave Management",
+    "overtime": "Overtime",
+    "advances": "Advances",
+    "payroll": "Payroll",
+    "statutory": "Statutory",
+    "foodManagement": "Food Management",
+    "reports": "Reports",
+    "settings": "Settings"
+  },
+  "dashboard": {
+    "welcome": "Welcome",
+    "employeeSummary": "My Leave & Attendance",
+    "applyLeave": "Apply for Leave",
+    "myRequests": "My Leave Requests",
+    "pendingApprovals": "Pending Approvals",
+    "teamOverview": "Team Overview",
+    "hrOverview": "HR Overview",
+    "ceoOverview": "Company Overview"
+  }
+}

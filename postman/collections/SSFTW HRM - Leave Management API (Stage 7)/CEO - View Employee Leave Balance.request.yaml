@@ -1,0 +1,8 @@
+$kind: http-request
+url: "{{baseUrl}}/leaves/balances/{{employeeId}}"
+method: GET
+auth:
+  type: bearer
+  credentials:
+    token: "{{ceoToken}}"
+order: 10000
