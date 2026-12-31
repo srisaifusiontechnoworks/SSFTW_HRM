@@ -86,6 +86,7 @@ export class PayrollController {
   }
 
   @Get('runs')
+  @Permissions('payroll:read')
   listRuns(@CurrentUser() user: AuthenticatedUser) {
     return this.payrollService.listRuns(user);
   }

@@ -45,6 +45,7 @@ describe('AuthModule (Login, Guard, First-Login Password Change)', () => {
   let prismaMock: {
     user: {
       findUnique: ReturnType<typeof vi.fn>;
+      findMany: ReturnType<typeof vi.fn>;
       update: ReturnType<typeof vi.fn>;
     };
     session: {
@@ -92,6 +93,23 @@ describe('AuthModule (Login, Guard, First-Login Password Change)', () => {
 
     prismaMock = {
       user: {
+        findMany: vi.fn(({ where }: { where?: { OR?: Array<Record<string, unknown>> } }) => {
+          const all = Array.from(usersById.values());
+          const clauses = where?.OR ?? [];
+          if (clauses.length === 0) return Promise.resolve(all);
+          const matched = all.filter((u) =>
+            clauses.some((c: any) => {
+              if (c.username?.equals) {
+                return u.username.toLowerCase() === String(c.username.equals).toLowerCase();
+              }
+              if (c.email?.equals) {
+                return (u.email ?? '').toLowerCase() === String(c.email.equals).toLowerCase();
+              }
+              return false;
+            }),
+          );
+          return Promise.resolve(matched);
+        }),
         findUnique: vi.fn(({ where }: { where: { id?: string; username?: string } }) => {
           if (where.id) return Promise.resolve(usersById.get(where.id) ?? null);
           if (where.username) {
